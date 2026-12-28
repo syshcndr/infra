@@ -1,8 +1,29 @@
 # Mac mini Infrastructure Workflows
 
-Reusable GitHub Actions workflow for zero-touch container deployments to `suyashs-mac-mini` (GHCR + Dockge + Cloudflare Tunnel).
+Automation hub for zero-touch container deployments to `suyashs-mac-mini` (GHCR + Dockge + Cloudflare Tunnel).
 
-## Usage in Any App Repo
+## 1. Create a New App Repo in One Click
+
+Go to **Actions → Create New App Repo → Run workflow** and enter:
+- **repo_name** (e.g. `my-app`)
+- **visibility** (`private` or `public`)
+- **starter** (`node`, `python`, or `static`)
+- **container_port**, **mem_limit**, optional **subdomain**
+
+The action automatically:
+1. Creates `syshcndr/<repo_name>` on GitHub.
+2. Copies `MACMINI_SSH_KEY` into the new repo's Actions secrets.
+3. Scaffolds a starter app + `Dockerfile` + `.github/workflows/deploy.yml` and pushes `main` & `dev`.
+4. Triggers the deploy workflow so `https://<repo_name>.suyashchandra.com` and `https://dev-<repo_name>.suyashchandra.com` go live automatically.
+
+### Required One-Time Secrets on `syshcndr/infra`
+Add these under **Settings → Secrets and variables → Actions**:
+- **`REPO_ADMIN_TOKEN`** — Classic GitHub PAT with `repo` + `workflow` scopes (needed to create repos, set secrets, and trigger workflows on push).
+- **`MACMINI_SSH_KEY`** — Private SSH key for `suyash@ssh.suyashchandra.com` (automatically copied into every new repo created).
+
+---
+
+## 2. Use in an Existing App Repo
 
 Add a `Dockerfile` and `.github/workflows/deploy.yml`:
 

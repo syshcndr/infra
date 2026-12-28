@@ -1,0 +1,255 @@
+name: Create New App Repo
+
+on:
+  workflow_dispatch:
+    inputs:
+      repo_name:
+        description: "New repository & app name (lowercase letters, numbers, hyphens)"
+        required: true
+        type: string
+      visibility:
+        description: "Repository visibility"
+        required: true
+        type: choice
+        default: "private"
+        options:
+          - private
+          - public
+      starter:
+        description: "Starter template"
+        required: true
+        type: choice
+        default: "node"
+        options:
+          - node
+          - python
+          - static
+      container_port:
+        description: "Container port (leave empty for starter default: node=3000, python=8000, static=80)"
+        required: false
+        type: string
+        default: ""
+      mem_limit:
+        description: "Docker memory limit on Mac mini"
+        required: true
+        type: string
+        default: "256m"
+      subdomain:
+        description: "Custom subdomain (optional; defaults to repo name)"
+        required: false
+        type: string
+        default: ""
+
+jobs:
+  scaffold-repo:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Validate inputs & resolve defaults
+        id: cfg
+        run: |
+          RAW="${{ inputs.repo_name }}"
+          REPO="$(echo "$RAW" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9-]+/-/g; s/^-+|-+$//g')"
+          if ! [[ "$REPO" =~ ^[a-z0-9][a-z0-9-]{0,39}$ ]]; then
+            echo "::error::Invalid repo_name '${RAW}'. Use lowercase letters, numbers, and hyphens."
+            exit 1
+          fi
+          case "$REPO" in
+            cloudflare-tunnel|dockge|nextcloud|uptime-kuma|server-docs|server-backups|infra)
+              echo "::error::'${REPO}' is a reserved name."
+              exit 1
+              ;;
+          esac
+
+          PORT="${{ inputs.container_port }}"
+          if [ -z "$PORT" ]; then
+            case "${{ inputs.starter }}" in
+              node)   PORT="3000" ;;
+              python) PORT="8000" ;;
+              static) PORT="80" ;;
+            esac
+          fi
+
+          OWNER="${{ github.repository_owner }}"
+          echo "repo=${REPO}" >> "$GITHUB_OUTPUT"
+          echo "owner=${OWNER}" >> "$GITHUB_OUTPUT"
+          echo "port=${PORT}" >> "$GITHUB_OUTPUT"
+
+      - name: Check required secrets
+        env:
+          PAT: ${{ secrets.REPO_ADMIN_TOKEN }}
+          SSH_KEY: ${{ secrets.MACMINI_SSH_KEY }}
+        run: |
+          if [ -z "$PAT" ]; then
+            echo "::error::Missing secret REPO_ADMIN_TOKEN in syshcndr/infra (classic PAT with repo + workflow scopes)."
+            exit 1
+          fi
+          if [ -z "$SSH_KEY" ]; then
+            echo "::error::Missing secret MACMINI_SSH_KEY in syshcndr/infra."
+            exit 1
+          fi
+
+      - name: Create GitHub repository & copy MACMINI_SSH_KEY secret
+        env:
+          GH_TOKEN: ${{ secrets.REPO_ADMIN_TOKEN }}
+          MACMINI_SSH_KEY: ${{ secrets.MACMINI_SSH_KEY }}
+        run: |
+          FULL="${{ steps.cfg.outputs.owner }}/${{ steps.cfg.outputs.repo }}"
+          gh repo create "$FULL" --"${{ inputs.visibility }}" --description "App deployed to Mac mini (${{ steps.cfg.outputs.repo }}.suyashchandra.com)"
+          printf '%s' "$MACMINI_SSH_KEY" | gh secret set MACMINI_SSH_KEY --repo "$FULL"
+
+      - name: Scaffold starter files & push main + dev branches
+        env:
+          GH_TOKEN: ${{ secrets.REPO_ADMIN_TOKEN }}
+        run: |
+          REPO="${{ steps.cfg.outputs.repo }}"
+          OWNER="${{ steps.cfg.outputs.owner }}"
+          PORT="${{ steps.cfg.outputs.port }}"
+          STARTER="${{ inputs.starter }}"
+          MEM_LIMIT="${{ inputs.mem_limit }}"
+          SUBDOMAIN="${{ inputs.subdomain }}"
+
+          WORKDIR="$(mktemp -d)"
+          cd "$WORKDIR"
+          git init -b main
+          git config user.name "Suyash Infra Bot"
+          git config user.email "infra-bot@suyashchandra.com"
+
+          mkdir -p .github/workflows
+
+          # Caller deploy workflow pointing to syshcndr/infra
+          cat > .github/workflows/deploy.yml <<EOF
+          name: Deploy to Mac mini
+
+          on:
+            push:
+              branches: [dev, main]
+
+          jobs:
+            deploy:
+              uses: ${OWNER}/infra/.github/workflows/deploy-macmini.yml@main
+              with:
+                container_port: "${PORT}"
+                mem_limit: "${MEM_LIMIT}"
+                subdomain: "${SUBDOMAIN}"
+              secrets:
+                MACMINI_SSH_KEY: \${{ secrets.MACMINI_SSH_KEY }}
+          EOF
+
+          # Starter app + Dockerfile
+          if [ "$STARTER" = "node" ]; then
+            cat > package.json <<EOF
+          {
+            "name": "${REPO}",
+            "version": "1.0.0",
+            "private": true,
+            "scripts": {
+              "start": "node server.js"
+            }
+          }
+          EOF
+            cat > server.js <<EOF
+          const http = require("http");
+          const port = process.env.PORT || ${PORT};
+
+          const server = http.createServer((req, res) => {
+            if (req.url === "/health") {
+              res.writeHead(200, { "Content-Type": "application/json" });
+              return res.end(JSON.stringify({ status: "ok", app: "${REPO}" }));
+            }
+            res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+            res.end("<h1>${REPO} is live on Mac mini!</h1><p>Deployed via GitHub Actions + Dockge + Cloudflare Tunnel.</p>");
+          });
+
+          server.listen(port, "0.0.0.0", () => {
+            console.log("${REPO} listening on port " + port);
+          });
+          EOF
+            cat > Dockerfile <<EOF
+          FROM node:22-alpine
+          WORKDIR /app
+          COPY package.json server.js ./
+          EXPOSE ${PORT}
+          CMD ["npm", "start"]
+          EOF
+          elif [ "$STARTER" = "python" ]; then
+            cat > app.py <<EOF
+          import json
+          import os
+          from http.server import BaseHTTPRequestHandler, HTTPServer
+
+          PORT = int(os.environ.get("PORT", "${PORT}"))
+
+          class Handler(BaseHTTPRequestHandler):
+              def do_GET(self):
+                  if self.path == "/health":
+                      body = json.dumps({"status": "ok", "app": "${REPO}"}).encode()
+                      self.send_response(200)
+                      self.send_header("Content-Type", "application/json")
+                      self.end_headers()
+                      self.wfile.write(body)
+                      return
+                  body = b"<h1>${REPO} is live on Mac mini!</h1>"
+                  self.send_response(200)
+                  self.send_header("Content-Type", "text/html; charset=utf-8")
+                  self.end_headers()
+                  self.wfile.write(body)
+
+          if __name__ == "__main__":
+              print(f"${REPO} listening on port {PORT}")
+              HTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
+          EOF
+            cat > Dockerfile <<EOF
+          FROM python:3.12-alpine
+          WORKDIR /app
+          COPY app.py ./
+          EXPOSE ${PORT}
+          CMD ["python", "app.py"]
+          EOF
+          else
+            cat > index.html <<EOF
+          <!doctype html>
+          <html lang="en">
+            <head><meta charset="utf-8" /><title>${REPO}</title></head>
+            <body>
+              <h1>${REPO} is live on Mac mini!</h1>
+              <p>Deployed via GitHub Actions + Dockge + Cloudflare Tunnel.</p>
+            </body>
+          </html>
+          EOF
+            cat > Dockerfile <<EOF
+          FROM nginx:alpine
+          COPY index.html /usr/share/nginx/html/index.html
+          EXPOSE 80
+          EOF
+          fi
+
+          SUB="${SUBDOMAIN:-$REPO}"
+          cat > README.md <<EOF
+          # ${REPO}
+
+          - **Prod:** https://${SUB}.suyashchandra.com (\`main\` branch)
+          - **Dev:** https://dev-${SUB}.suyashchandra.com (\`dev\` branch)
+
+          Auto-provisioned from \`${OWNER}/infra\`.
+          EOF
+
+          # Remove leading indentation from heredocs
+          python3 - <<'PYEOF'
+          import pathlib, textwrap
+          for p in pathlib.Path(".").rglob("*"):
+              if p.is_file() and ".git" not in p.parts:
+                  p.write_text(textwrap.dedent(p.read_text()).lstrip("\n"))
+          PYEOF
+
+          git add .
+          git commit -m "Initial scaffold for ${REPO}"
+          git branch dev
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${OWNER}/${REPO}.git"
+          git push -u origin main
+          git push -u origin dev
+
+          echo "### Created & Triggered Deploy!" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Repository:** https://github.com/${OWNER}/${REPO}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Prod URL:** https://${SUB}.suyashchandra.com" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Dev URL:** https://dev-${SUB}.suyashchandra.com" >> "$GITHUB_STEP_SUMMARY"
