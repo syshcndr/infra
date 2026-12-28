@@ -6,6 +6,13 @@ name: Deploy to Mac mini
 on:
   push:
     branches: [dev, main]
+  workflow_dispatch:
+    inputs:
+      promote_from_dev:
+        description: "Promote exact tested dev image to prod (no rebuild)"
+        required: true
+        type: boolean
+        default: true
 
 jobs:
   deploy:
@@ -16,6 +23,7 @@ jobs:
     with:
       container_port: "3000"
       mem_limit: "256m"
+      promote_from_dev: ${{ github.event_name == 'workflow_dispatch' && inputs.promote_from_dev }}
       # Optional: if your app has a DB or multiple containers, point to its compose file:
       # compose_file: "deploy/compose.yaml"
     secrets:

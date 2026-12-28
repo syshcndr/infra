@@ -35,6 +35,11 @@ on:
         required: false
         type: string
         default: "Dockerfile"
+      promote_from_dev:
+        description: "Skip build and promote exact image running in dev to prod"
+        required: false
+        type: boolean
+        default: false
     secrets:
       MACMINI_SSH_KEY:
         required: true
@@ -53,6 +58,7 @@ jobs:
 
     steps:
       - name: Checkout repository
+        if: ${{ !inputs.promote_from_dev }}
         uses: actions/checkout@v4
 
       - name: Resolve metadata
@@ -62,13 +68,18 @@ jobs:
           APP="$(echo "$RAW_APP" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9-]+/-/g; s/^-+|-+$//g')"
           OWNER="$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')"
           BRANCH="${{ github.ref_name }}"
-          if [ "$BRANCH" = "main" ] || [ "$BRANCH" = "master" ]; then
+          if [ "${{ inputs.promote_from_dev }}" = "true" ]; then
             ENV_NAME="prod"
+            TAG="from-dev"
           else
-            ENV_NAME="dev"
+            if [ "$BRANCH" = "main" ] || [ "$BRANCH" = "master" ]; then
+              ENV_NAME="prod"
+            else
+              ENV_NAME="dev"
+            fi
+            SHORT_SHA="${GITHUB_SHA::7}"
+            TAG="${ENV_NAME}-${SHORT_SHA}"
           fi
-          SHORT_SHA="${GITHUB_SHA::7}"
-          TAG="${ENV_NAME}-${SHORT_SHA}"
           echo "app=${APP}" >> "$GITHUB_OUTPUT"
           echo "owner=${OWNER}" >> "$GITHUB_OUTPUT"
           echo "env=${ENV_NAME}" >> "$GITHUB_OUTPUT"
@@ -76,6 +87,7 @@ jobs:
           echo "image=ghcr.io/${OWNER}/${APP}" >> "$GITHUB_OUTPUT"
 
       - name: Log in to GHCR
+        if: ${{ !inputs.promote_from_dev }}
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -83,9 +95,11 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Set up Docker Buildx
+        if: ${{ !inputs.promote_from_dev }}
         uses: docker/setup-buildx-action@v3
 
       - name: Build and push linux/amd64 image
+        if: ${{ !inputs.promote_from_dev }}
         uses: docker/build-push-action@v6
         with:
           context: .

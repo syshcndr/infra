@@ -148,14 +148,22 @@ jobs:
           mkdir -p .github/workflows
 
           # Caller deploy workflow pointing to syshcndr/infra
-          # Note: split '$' and '{{' so GitHub Actions does not interpolate the secret here!
+          # Note: split '$' and '{{' so GitHub Actions does not interpolate expressions here!
           SECRET_REF='$''{{ secrets.MACMINI_SSH_KEY }}'
+          PROMOTE_REF='$''{{ github.event_name == '\''workflow_dispatch'\'' && inputs.promote_from_dev }}'
           cat > .github/workflows/deploy.yml <<EOF
           name: Deploy to Mac mini
 
           on:
             push:
               branches: [dev, main]
+            workflow_dispatch:
+              inputs:
+                promote_from_dev:
+                  description: "Promote exact tested dev image to prod (no rebuild)"
+                  required: true
+                  type: boolean
+                  default: true
 
           jobs:
             deploy:
@@ -167,6 +175,7 @@ jobs:
                 container_port: "${PORT}"
                 mem_limit: "${MEM_LIMIT}"
                 subdomain: "${SUBDOMAIN}"
+                promote_from_dev: ${PROMOTE_REF}
               secrets:
                 MACMINI_SSH_KEY: ${SECRET_REF}
           EOF
