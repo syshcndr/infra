@@ -116,6 +116,78 @@ jobs:
             "${SSH_USER}@ssh.suyashchandra.com" \
             "~/stacks/teardown.sh '${{ steps.cfg.outputs.app }}' '${{ inputs.remove_from_server }}'"
 
+      - name: Delete associated GHCR container packages
+        if: ${{ inputs.delete_github_repo }}
+        env:
+          OWNER: ${{ steps.cfg.outputs.owner }}
+          APP: ${{ steps.cfg.outputs.app }}
+          SUYASH_PAT: ${{ secrets.REPO_ADMIN_TOKEN }}
+          JISHU_PAT: ${{ secrets.JISHU_REPO_ADMIN_TOKEN }}
+        run: |
+          if [ "$OWNER" = "jishu-yadav" ]; then
+            export GH_TOKEN="$JISHU_PAT"
+            TOKEN_NAME="JISHU_REPO_ADMIN_TOKEN"
+          else
+            export GH_TOKEN="$SUYASH_PAT"
+            TOKEN_NAME="REPO_ADMIN_TOKEN"
+          fi
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::Missing ${TOKEN_NAME}; skipping GHCR package cleanup."
+            exit 0
+          fi
+
+          FULL="${OWNER}/${APP}"
+          PKGS_TO_DELETE=""
+
+          # Find any container packages linked to OWNER/APP or named APP
+          if LIST_JSON=$(gh api --paginate "user/packages?package_type=container" 2>/dev/null); then
+            PKGS_TO_DELETE=$(echo "$LIST_JSON" | python3 - "$FULL" "$APP" <<'PYEOF'
+          import json, sys
+          full = sys.argv[1].lower()
+          app = sys.argv[2].lower()
+          raw = sys.stdin.read().strip()
+          if not raw:
+              sys.exit(0)
+          dec = json.JSONDecoder()
+          idx, items = 0, []
+          while idx < len(raw):
+              while idx < len(raw) and raw[idx].isspace():
+                  idx += 1
+              if idx >= len(raw):
+                  break
+              obj, idx = dec.raw_decode(raw, idx)
+              if isinstance(obj, list):
+                  items.extend(obj)
+          names = set()
+          for pkg in items:
+              name = (pkg.get("name") or "").strip()
+              repo_full = ((pkg.get("repository") or {}).get("full_name") or "").lower()
+              if name and (repo_full == full or name.lower() == app):
+                  names.add(name)
+          for n in sorted(names):
+              print(n)
+          PYEOF
+            )
+          else
+            echo "::warning::Could not list GHCR packages with ${TOKEN_NAME} (needs 'read:packages' scope); trying direct delete of '${APP}'."
+            PKGS_TO_DELETE="$APP"
+          fi
+
+          if [ -z "$PKGS_TO_DELETE" ]; then
+            echo "==> No GHCR container packages found for ${FULL}"
+            exit 0
+          fi
+
+          while IFS= read -r PKG; do
+            [ -z "$PKG" ] && continue
+            ENCODED_PKG=$(python3 -c "import urllib.parse, sys; print(urllib.parse.quote(sys.argv[1], safe=''))" "$PKG")
+            if gh api -X DELETE "user/packages/container/${ENCODED_PKG}" >/dev/null 2>&1; then
+              echo "==> Deleted GHCR container package: ghcr.io/${OWNER}/${PKG}"
+            else
+              echo "::warning::Could not delete GHCR package 'ghcr.io/${OWNER}/${PKG}' (it may not exist or ${TOKEN_NAME} needs 'delete:packages' scope)."
+            fi
+          done <<< "$PKGS_TO_DELETE"
+
       - name: Delete GitHub repository
         if: ${{ inputs.delete_github_repo }}
         env:
