@@ -12,8 +12,8 @@ on:
           - jishu-yadav/my-portfolio
           - jishu-yadav/networthdeck
           - jishu-yadav/trackly
-          - syshcndr/snowball-game
           - syshcndr/portfolio
+          - syshcndr/snowball-game
           - custom
       custom_app_name:
         description: "Only if 'custom' selected (format: app or owner/app)"
