@@ -298,7 +298,7 @@ jobs:
             INFRA_DIR="$(mktemp -d)"
             git clone "https://x-access-token:${SUYASH_PAT}@github.com/${INFRA_OWNER}/infra.git" "$INFRA_DIR"
             cd "$INFRA_DIR"
-            python3 - "$REPO" "$DEL_FILE" <<'PYEOF'
+            python3 - "${OWNER}/${REPO}" "$DEL_FILE" <<'PYEOF'
           import pathlib, sys
           app, del_file = sys.argv[1], sys.argv[2]
           p = pathlib.Path(del_file)
