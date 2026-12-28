@@ -1,0 +1,21 @@
+# Drop this file into ANY new app repo at .github/workflows/deploy.yml
+# Push to `dev` -> https://dev-<repo>.suyashchandra.com
+# Merge to `main` -> https://<repo>.suyashchandra.com
+name: Deploy to Mac mini
+
+on:
+  push:
+    branches: [dev, main]
+
+jobs:
+  deploy:
+    uses: syshcndr/infra/.github/workflows/deploy-macmini.yml@main
+    with:
+      container_port: "3000"
+      mem_limit: "256m"
+      # Optional: if your app has a DB or multiple containers, point to its compose file:
+      # compose_file: "deploy/compose.yaml"
+    secrets:
+      MACMINI_SSH_KEY: ${{ secrets.MACMINI_SSH_KEY }}
+      # Optional: multiline KEY=VALUE runtime secrets to merge into ~/stacks/<app>-<env>/.env
+      # APP_ENV_VARS: ${{ secrets.APP_ENV_VARS }}
