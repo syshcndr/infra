@@ -13,6 +13,7 @@ on:
           - jishu-yadav/trackly
           - syshcndr/my-webserver
           - syshcndr/snowball-game
+          - jishu-yadav/networthdeck
           - custom
       custom_app_name:
         description: "Only if 'custom' selected (format: app or owner/app)"
