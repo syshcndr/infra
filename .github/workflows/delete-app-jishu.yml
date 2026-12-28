@@ -1,0 +1,149 @@
+name: Delete App (Jishu)
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_name:
+        description: "Select Jishu's app / repository to delete"
+        required: true
+        type: choice
+        default: "custom"
+        options:
+          - trackly
+          - custom
+      custom_app_name:
+        description: "Only used if 'custom' is selected above"
+        required: false
+        type: string
+        default: ""
+      remove_from_server:
+        description: "Which server stacks & Cloudflare routes to remove"
+        required: true
+        type: choice
+        default: "all"
+        options:
+          - all
+          - dev
+          - prod
+          - none
+      delete_github_repo:
+        description: "Also permanently delete the GitHub repository"
+        required: false
+        type: boolean
+        default: true
+
+jobs:
+  delete-app:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Validate actor & inputs
+        id: cfg
+        run: |
+          ACTOR="$(echo "${{ github.actor }}" | tr '[:upper:]' '[:lower:]')"
+          if [ "$ACTOR" != "jishu-yadav" ] && [ "$ACTOR" != "syshcndr" ]; then
+            echo "::error::Unauthorized actor '${ACTOR}'."
+            exit 1
+          fi
+
+          SELECTED="${{ inputs.app_name }}"
+          if [ "$SELECTED" = "custom" ]; then
+            RAW="${{ inputs.custom_app_name }}"
+          else
+            RAW="$SELECTED"
+          fi
+          APP="$(echo "$RAW" | tr '[:upper:]' '[:lower:]' | xargs)"
+
+          if [ -z "$APP" ]; then
+            echo "::error::App name is empty. Select an app or provide custom_app_name."
+            exit 1
+          fi
+
+          if ! [[ "$APP" =~ ^[a-z0-9][a-z0-9-]{0,39}$ ]]; then
+            echo "::error::Invalid app name '${APP}'."
+            exit 1
+          fi
+
+          case "$APP" in
+            cloudflare-tunnel|dockge|nextcloud|uptime-kuma|server-docs|server-backups|infra-portal|infra|custom)
+              echo "::error::'${APP}' is protected and cannot be deleted."
+              exit 1
+              ;;
+          esac
+
+          echo "app=${APP}" >> "$GITHUB_OUTPUT"
+          echo "owner=jishu-yadav" >> "$GITHUB_OUTPUT"
+
+      - name: Install cloudflared for SSH over Cloudflare Tunnel
+        if: ${{ inputs.remove_from_server != 'none' }}
+        run: |
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /usr/local/bin/cloudflared
+          chmod +x /usr/local/bin/cloudflared
+
+      - name: Remove app stacks, ports & Cloudflare routes from Mac mini
+        if: ${{ inputs.remove_from_server != 'none' }}
+        env:
+          SSH_KEY: ${{ secrets.MACMINI_SSH_KEY }}
+          SSH_USER: ${{ secrets.MACMINI_SSH_USER || 'suyash' }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+
+          ssh -i ~/.ssh/id_deploy \
+            -o StrictHostKeyChecking=no \
+            -o ProxyCommand="cloudflared access ssh --hostname %h" \
+            "${SSH_USER}@ssh.suyashchandra.com" \
+            "~/stacks/teardown.sh '${{ steps.cfg.outputs.app }}' '${{ inputs.remove_from_server }}'"
+
+      - name: Delete GitHub repository
+        if: ${{ inputs.delete_github_repo }}
+        env:
+          GH_TOKEN: ${{ secrets.JISHU_REPO_ADMIN_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::Missing secret JISHU_REPO_ADMIN_TOKEN in syshcndr/infra (must include 'delete_repo' scope)."
+            exit 1
+          fi
+          FULL="jishu-yadav/${{ steps.cfg.outputs.app }}"
+          if gh repo view "$FULL" >/dev/null 2>&1; then
+            gh repo delete "$FULL" --yes
+            echo "==> Deleted GitHub repo ${FULL}"
+          else
+            echo "==> GitHub repo ${FULL} not found (already deleted)"
+          fi
+
+      - name: Remove deleted app from Jishu's dropdown
+        if: ${{ inputs.remove_from_server == 'all' && inputs.delete_github_repo }}
+        env:
+          GH_TOKEN: ${{ secrets.REPO_ADMIN_TOKEN }}
+          APP_TO_REMOVE: ${{ steps.cfg.outputs.app }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then exit 0; fi
+          INFRA_DIR="$(mktemp -d)"
+          git clone "https://x-access-token:${GH_TOKEN}@github.com/syshcndr/infra.git" "$INFRA_DIR"
+          cd "$INFRA_DIR"
+          python3 - "$APP_TO_REMOVE" <<'PYEOF'
+          import pathlib, sys
+          app = sys.argv[1]
+          p = pathlib.Path(".github/workflows/delete-app-jishu.yml")
+          lines = p.read_text().splitlines()
+          target = f"          - {app}"
+          new_lines = [l for l in lines if l != target]
+          if new_lines != lines:
+              p.write_text("\n".join(new_lines) + "\n")
+          PYEOF
+          if ! git diff --quiet; then
+            git config user.name "Suyash Infra Bot"
+            git config user.email "infra-bot@suyashchandra.com"
+            git add .github/workflows/delete-app-jishu.yml
+            git commit -m "Remove ${APP_TO_REMOVE} from Jishu delete dropdown"
+            git push origin main
+          fi
+
+      - name: Write summary
+        run: |
+          echo "### Teardown Summary (jishu-yadav)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **App:** \`jishu-yadav/${{ steps.cfg.outputs.app }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Server stacks removed:** \`${{ inputs.remove_from_server }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **GitHub repo deleted:** \`${{ inputs.delete_github_repo }}\`" >> "$GITHUB_STEP_SUMMARY"

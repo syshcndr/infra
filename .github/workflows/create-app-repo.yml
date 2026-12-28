@@ -3,14 +3,6 @@ name: Create New App Repo
 on:
   workflow_dispatch:
     inputs:
-      owner:
-        description: "GitHub account owner (determines repo & ghcr.io/<owner>/<app>)"
-        required: true
-        type: choice
-        default: "syshcndr"
-        options:
-          - syshcndr
-          - jishu-yadav
       repo_name:
         description: "New repository & app name (lowercase letters, numbers, hyphens)"
         required: true
@@ -78,7 +70,14 @@ jobs:
             esac
           fi
 
-          OWNER="${{ inputs.owner || github.repository_owner }}"
+          ACTOR="$(echo "${{ github.actor }}" | tr '[:upper:]' '[:lower:]')"
+          case "$ACTOR" in
+            syshcndr|jishu-yadav) OWNER="$ACTOR" ;;
+            *)
+              echo "::error::Unsupported GitHub actor '${ACTOR}'."
+              exit 1
+              ;;
+          esac
           INFRA_OWNER="${{ github.repository_owner }}"
           echo "repo=${REPO}" >> "$GITHUB_OUTPUT"
           echo "owner=${OWNER}" >> "$GITHUB_OUTPUT"
@@ -293,15 +292,20 @@ jobs:
           git push -u origin main
           git push -u origin dev
 
-          # Register new app in Delete App & Repo dropdown
+          # Register new app in that owner's Delete App dropdown
           if [ -n "$SUYASH_PAT" ]; then
+            if [ "$OWNER" = "jishu-yadav" ]; then
+              DEL_FILE=".github/workflows/delete-app-jishu.yml"
+            else
+              DEL_FILE=".github/workflows/delete-app-suyash.yml"
+            fi
             INFRA_DIR="$(mktemp -d)"
             git clone "https://x-access-token:${SUYASH_PAT}@github.com/${INFRA_OWNER}/infra.git" "$INFRA_DIR"
             cd "$INFRA_DIR"
-            python3 - "$REPO" <<'PYEOF'
+            python3 - "$REPO" "$DEL_FILE" <<'PYEOF'
           import pathlib, sys
-          app = sys.argv[1]
-          p = pathlib.Path(".github/workflows/delete-app-repo.yml")
+          app, del_file = sys.argv[1], sys.argv[2]
+          p = pathlib.Path(del_file)
           if p.is_file():
               lines = p.read_text().splitlines()
               entry = f"          - {app}"
@@ -320,8 +324,8 @@ jobs:
             if ! git diff --quiet; then
               git config user.name "Suyash Infra Bot"
               git config user.email "infra-bot@suyashchandra.com"
-              git add .github/workflows/delete-app-repo.yml
-              git commit -m "Add ${REPO} to delete dropdown"
+              git add "$DEL_FILE"
+              git commit -m "Add ${REPO} to ${OWNER} delete dropdown"
               git push origin main
             fi
           fi
