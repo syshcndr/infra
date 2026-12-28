@@ -3,6 +3,14 @@ name: Create New App Repo
 on:
   workflow_dispatch:
     inputs:
+      owner:
+        description: "GitHub account owner (determines repo & ghcr.io/<owner>/<app>)"
+        required: true
+        type: choice
+        default: "syshcndr"
+        options:
+          - syshcndr
+          - jishu-yadav
       repo_name:
         description: "New repository & app name (lowercase letters, numbers, hyphens)"
         required: true
@@ -55,7 +63,7 @@ jobs:
             exit 1
           fi
           case "$REPO" in
-            cloudflare-tunnel|dockge|nextcloud|uptime-kuma|server-docs|server-backups|infra)
+            cloudflare-tunnel|dockge|nextcloud|uptime-kuma|server-docs|server-backups|infra-portal|infra)
               echo "::error::'${REPO}' is a reserved name."
               exit 1
               ;;
@@ -70,17 +78,25 @@ jobs:
             esac
           fi
 
-          OWNER="${{ github.repository_owner }}"
+          OWNER="${{ inputs.owner || github.repository_owner }}"
+          INFRA_OWNER="${{ github.repository_owner }}"
           echo "repo=${REPO}" >> "$GITHUB_OUTPUT"
           echo "owner=${OWNER}" >> "$GITHUB_OUTPUT"
+          echo "infra_owner=${INFRA_OWNER}" >> "$GITHUB_OUTPUT"
           echo "port=${PORT}" >> "$GITHUB_OUTPUT"
 
       - name: Check required secrets
         env:
-          PAT: ${{ secrets.REPO_ADMIN_TOKEN }}
+          OWNER: ${{ steps.cfg.outputs.owner }}
+          SUYASH_PAT: ${{ secrets.REPO_ADMIN_TOKEN }}
+          JISHU_PAT: ${{ secrets.JISHU_REPO_ADMIN_TOKEN }}
           SSH_KEY: ${{ secrets.MACMINI_SSH_KEY }}
         run: |
-          if [ -z "$PAT" ]; then
+          if [ "$OWNER" = "jishu-yadav" ] && [ -z "$JISHU_PAT" ]; then
+            echo "::error::Missing secret JISHU_REPO_ADMIN_TOKEN in syshcndr/infra (Jishu's PAT with repo + workflow + delete_repo scopes)."
+            exit 1
+          fi
+          if [ "$OWNER" != "jishu-yadav" ] && [ -z "$SUYASH_PAT" ]; then
             echo "::error::Missing secret REPO_ADMIN_TOKEN in syshcndr/infra (classic PAT with repo + workflow scopes)."
             exit 1
           fi
@@ -91,19 +107,33 @@ jobs:
 
       - name: Create GitHub repository & copy MACMINI_SSH_KEY secret
         env:
-          GH_TOKEN: ${{ secrets.REPO_ADMIN_TOKEN }}
+          OWNER: ${{ steps.cfg.outputs.owner }}
+          SUYASH_PAT: ${{ secrets.REPO_ADMIN_TOKEN }}
+          JISHU_PAT: ${{ secrets.JISHU_REPO_ADMIN_TOKEN }}
           MACMINI_SSH_KEY: ${{ secrets.MACMINI_SSH_KEY }}
         run: |
-          FULL="${{ steps.cfg.outputs.owner }}/${{ steps.cfg.outputs.repo }}"
+          if [ "$OWNER" = "jishu-yadav" ]; then
+            export GH_TOKEN="$JISHU_PAT"
+          else
+            export GH_TOKEN="$SUYASH_PAT"
+          fi
+          FULL="${OWNER}/${{ steps.cfg.outputs.repo }}"
           gh repo create "$FULL" --"${{ inputs.visibility }}" --description "App deployed to Mac mini (${{ steps.cfg.outputs.repo }}.suyashchandra.com)"
           printf '%s' "$MACMINI_SSH_KEY" | gh secret set MACMINI_SSH_KEY --repo "$FULL"
 
       - name: Scaffold starter files & push main + dev branches
         env:
-          GH_TOKEN: ${{ secrets.REPO_ADMIN_TOKEN }}
+          OWNER: ${{ steps.cfg.outputs.owner }}
+          INFRA_OWNER: ${{ steps.cfg.outputs.infra_owner }}
+          SUYASH_PAT: ${{ secrets.REPO_ADMIN_TOKEN }}
+          JISHU_PAT: ${{ secrets.JISHU_REPO_ADMIN_TOKEN }}
         run: |
+          if [ "$OWNER" = "jishu-yadav" ]; then
+            export GH_TOKEN="$JISHU_PAT"
+          else
+            export GH_TOKEN="$SUYASH_PAT"
+          fi
           REPO="${{ steps.cfg.outputs.repo }}"
-          OWNER="${{ steps.cfg.outputs.owner }}"
           PORT="${{ steps.cfg.outputs.port }}"
           STARTER="${{ inputs.starter }}"
           MEM_LIMIT="${{ inputs.mem_limit }}"
@@ -132,7 +162,7 @@ jobs:
               permissions:
                 contents: read
                 packages: write
-              uses: ${OWNER}/infra/.github/workflows/deploy-macmini.yml@main
+              uses: ${INFRA_OWNER}/infra/.github/workflows/deploy-macmini.yml@main
               with:
                 container_port: "${PORT}"
                 mem_limit: "${MEM_LIMIT}"
@@ -255,10 +285,11 @@ jobs:
           git push -u origin dev
 
           # Register new app in Delete App & Repo dropdown
-          INFRA_DIR="$(mktemp -d)"
-          git clone "https://x-access-token:${GH_TOKEN}@github.com/${OWNER}/infra.git" "$INFRA_DIR"
-          cd "$INFRA_DIR"
-          python3 - "$REPO" <<'PYEOF'
+          if [ -n "$SUYASH_PAT" ]; then
+            INFRA_DIR="$(mktemp -d)"
+            git clone "https://x-access-token:${SUYASH_PAT}@github.com/${INFRA_OWNER}/infra.git" "$INFRA_DIR"
+            cd "$INFRA_DIR"
+            python3 - "$REPO" <<'PYEOF'
           import pathlib, sys
           app = sys.argv[1]
           p = pathlib.Path(".github/workflows/delete-app-repo.yml")
@@ -269,23 +300,25 @@ jobs:
                   out = []
                   inserted = False
                   for line in lines:
-                      if not inserted and line == "        options:":
-                          out.append(line)
+                      if not inserted and line == "          - custom":
                           out.append(entry)
+                          out.append(line)
                           inserted = True
                       else:
                           out.append(line)
                   p.write_text("\n".join(out) + "\n")
           PYEOF
-          if ! git diff --quiet; then
-            git config user.name "Suyash Infra Bot"
-            git config user.email "infra-bot@suyashchandra.com"
-            git add .github/workflows/delete-app-repo.yml
-            git commit -m "Add ${REPO} to delete dropdown"
-            git push origin main
+            if ! git diff --quiet; then
+              git config user.name "Suyash Infra Bot"
+              git config user.email "infra-bot@suyashchandra.com"
+              git add .github/workflows/delete-app-repo.yml
+              git commit -m "Add ${REPO} to delete dropdown"
+              git push origin main
+            fi
           fi
 
           echo "### Created & Triggered Deploy!" >> "$GITHUB_STEP_SUMMARY"
           echo "- **Repository:** https://github.com/${OWNER}/${REPO}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **GHCR Image:** \`ghcr.io/${OWNER}/${REPO}\`" >> "$GITHUB_STEP_SUMMARY"
           echo "- **Prod URL:** https://${SUB}.suyashchandra.com" >> "$GITHUB_STEP_SUMMARY"
           echo "- **Dev URL:** https://dev-${SUB}.suyashchandra.com" >> "$GITHUB_STEP_SUMMARY"
