@@ -3,12 +3,13 @@
 ## Live Deployed Apps
 
 <!-- APPS_TABLE_START -->
-_Last synced from Mac mini: `2026-12-28 21:05 UTC`_
+_Last synced from Mac mini: `2026-12-28 21:07 UTC`_
 
 | Owner | App | Prod | Dev | Status |
 |---|---|---|---|---|
 | `jishu-yadav` | **my-portfolio** | [jishuyadav.com](https://jishuyadav.com) | [dev.jishuyadav.com](https://dev.jishuyadav.com) | 🟢 prod (`:8100`) / 🟢 dev (`:18100`) |
 | `jishu-yadav` | **networthdeck** | [networthdeck.jishuyadav.com](https://networthdeck.jishuyadav.com) | [dev-networthdeck.jishuyadav.com](https://dev-networthdeck.jishuyadav.com) | 🟢 prod (`:8101`) / 🟢 dev (`:18101`) |
+| `jishu-yadav` | **trackly** | [trackly.jishuyadav.com](https://trackly.jishuyadav.com) | [dev-trackly.jishuyadav.com](https://dev-trackly.jishuyadav.com) | 🟢 prod (`:8103`) / 🟢 dev (`:18103`) |
 | `syshcndr` | **portfolio** | [suyashchandra.com](https://suyashchandra.com) | [dev.suyashchandra.com](https://dev.suyashchandra.com) | 🟢 prod (`:8102`) / 🟢 dev (`:18102`) |
 | `syshcndr` | **snowball-game** | [snowball.suyashchandra.com](https://snowball.suyashchandra.com) | [dev-snowball.suyashchandra.com](https://dev-snowball.suyashchandra.com) | 🟢 prod (`:8085`) / 🟢 dev (`:18085`) |
 <!-- APPS_TABLE_END -->
