@@ -17,20 +17,16 @@ on:
         type: choice
         default: "custom"
         options:
+          - testing
           - trackly
           - snowball-game
           - my-webserver
-          - test
           - custom
       custom_app_name:
         description: "Only used if 'custom' is selected above"
         required: false
         type: string
         default: ""
-      confirm_name:
-        description: "Type the exact app name again to confirm deletion"
-        required: true
-        type: string
       remove_from_server:
         description: "Which server stacks & Cloudflare routes to remove"
         required: true
@@ -52,7 +48,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Validate inputs & confirmation
+      - name: Validate inputs
         id: cfg
         run: |
           SELECTED="${{ inputs.app_name }}"
@@ -62,15 +58,9 @@ jobs:
             RAW="$SELECTED"
           fi
           APP="$(echo "$RAW" | tr '[:upper:]' '[:lower:]' | xargs)"
-          CONFIRM="$(echo "${{ inputs.confirm_name }}" | tr '[:upper:]' '[:lower:]' | xargs)"
 
           if [ -z "$APP" ]; then
             echo "::error::App name is empty. Select an app or provide custom_app_name."
-            exit 1
-          fi
-
-          if [ "$APP" != "$CONFIRM" ]; then
-            echo "::error::Confirmation mismatch: app_name '${APP}' != confirm_name '${CONFIRM}'. Aborting."
             exit 1
           fi
 
