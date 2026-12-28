@@ -20,6 +20,7 @@ on:
           - trackly
           - snowball-game
           - my-webserver
+          - testing
           - custom
       custom_app_name:
         description: "Only used if 'custom' is selected above"
