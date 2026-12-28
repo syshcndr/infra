@@ -1,0 +1,109 @@
+name: Delete App & Repo
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_name:
+        description: "App / repository name to delete (e.g. notes)"
+        required: true
+        type: string
+      confirm_name:
+        description: "Type the exact same name again to confirm deletion"
+        required: true
+        type: string
+      remove_from_server:
+        description: "Which server stacks & Cloudflare routes to remove"
+        required: true
+        type: choice
+        default: "all"
+        options:
+          - all
+          - dev
+          - prod
+          - none
+      delete_github_repo:
+        description: "Also permanently delete the GitHub repository"
+        required: true
+        type: boolean
+        default: true
+
+jobs:
+  delete-app:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Validate inputs & confirmation
+        id: cfg
+        run: |
+          APP="$(echo "${{ inputs.app_name }}" | tr '[:upper:]' '[:lower:]' | xargs)"
+          CONFIRM="$(echo "${{ inputs.confirm_name }}" | tr '[:upper:]' '[:lower:]' | xargs)"
+
+          if [ "$APP" != "$CONFIRM" ]; then
+            echo "::error::Confirmation mismatch: app_name '${APP}' != confirm_name '${CONFIRM}'. Aborting."
+            exit 1
+          fi
+
+          if ! [[ "$APP" =~ ^[a-z0-9][a-z0-9-]{0,39}$ ]]; then
+            echo "::error::Invalid app name '${APP}'."
+            exit 1
+          fi
+
+          case "$APP" in
+            cloudflare-tunnel|dockge|nextcloud|uptime-kuma|server-docs|server-backups|infra)
+              echo "::error::'${APP}' is protected and cannot be deleted."
+              exit 1
+              ;;
+          esac
+
+          echo "app=${APP}" >> "$GITHUB_OUTPUT"
+          echo "owner=${{ github.repository_owner }}" >> "$GITHUB_OUTPUT"
+
+      - name: Install cloudflared for SSH over Cloudflare Tunnel
+        if: ${{ inputs.remove_from_server != 'none' }}
+        run: |
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /usr/local/bin/cloudflared
+          chmod +x /usr/local/bin/cloudflared
+
+      - name: Remove app stacks, ports & Cloudflare routes from Mac mini
+        if: ${{ inputs.remove_from_server != 'none' }}
+        env:
+          SSH_KEY: ${{ secrets.MACMINI_SSH_KEY }}
+          SSH_USER: ${{ secrets.MACMINI_SSH_USER || 'suyash' }}
+        run: |
+          if [ -z "$SSH_KEY" ]; then
+            echo "::error::Missing secret MACMINI_SSH_KEY in syshcndr/infra."
+            exit 1
+          fi
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+
+          ssh -i ~/.ssh/id_deploy \
+            -o StrictHostKeyChecking=no \
+            -o ProxyCommand="cloudflared access ssh --hostname %h" \
+            "${SSH_USER}@ssh.suyashchandra.com" \
+            "~/stacks/teardown.sh '${{ steps.cfg.outputs.app }}' '${{ inputs.remove_from_server }}'"
+
+      - name: Delete GitHub repository
+        if: ${{ inputs.delete_github_repo }}
+        env:
+          GH_TOKEN: ${{ secrets.REPO_ADMIN_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::Missing secret REPO_ADMIN_TOKEN in syshcndr/infra (must include 'delete_repo' scope)."
+            exit 1
+          fi
+          FULL="${{ steps.cfg.outputs.owner }}/${{ steps.cfg.outputs.app }}"
+          if gh repo view "$FULL" >/dev/null 2>&1; then
+            gh repo delete "$FULL" --yes
+            echo "==> Deleted GitHub repo ${FULL}"
+          else
+            echo "==> GitHub repo ${FULL} not found (already deleted)"
+          fi
+
+      - name: Write summary
+        run: |
+          echo "### Teardown Summary" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **App:** \`${{ steps.cfg.outputs.app }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Server stacks removed:** \`${{ inputs.remove_from_server }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **GitHub repo deleted:** \`${{ inputs.delete_github_repo }}\`" >> "$GITHUB_STEP_SUMMARY"
