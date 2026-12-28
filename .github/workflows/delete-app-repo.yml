@@ -15,12 +15,12 @@ on:
         description: "Select app / repository to delete"
         required: true
         type: choice
+        default: "custom"
         options:
-          - notes
+          - testing
           - trackly
           - snowball-game
           - my-webserver
-          - testing
           - custom
       custom_app_name:
         description: "Only used if 'custom' is selected above"
@@ -43,7 +43,7 @@ on:
           - none
       delete_github_repo:
         description: "Also permanently delete the GitHub repository"
-        required: true
+        required: false
         type: boolean
         default: true
 
