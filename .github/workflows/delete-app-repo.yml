@@ -12,7 +12,6 @@ on:
           - jishu-yadav/my-portfolio
           - jishu-yadav/networthdeck
           - jishu-yadav/trackly
-          - syshcndr/my-webserver
           - syshcndr/snowball-game
           - custom
       custom_app_name:
