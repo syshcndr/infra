@@ -9,10 +9,10 @@ on:
         type: choice
         default: "custom"
         options:
+          - jishu-yadav/my-portfolio
           - jishu-yadav/trackly
           - syshcndr/my-webserver
           - syshcndr/snowball-game
-          - jishu-yadav/my-portfolio
           - custom
       custom_app_name:
         description: "Only if 'custom' selected (format: app or owner/app)"
