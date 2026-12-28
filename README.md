@@ -3,11 +3,10 @@
 ## Live Deployed Apps
 
 <!-- APPS_TABLE_START -->
-_Last synced from Mac mini: `2026-12-28 15:55 UTC`_
+_Last synced from Mac mini: `2026-12-28 15:59 UTC`_
 
 | Owner | App | Prod | Dev | Status |
 |---|---|---|---|---|
-| `jishu-yadav` | **test** | [test.jishuyadav.com](https://test.jishuyadav.com) | [dev-test.jishuyadav.com](https://dev-test.jishuyadav.com) | 🟢 prod (`:8100`) / 🟢 dev (`:18100`) |
 | `jishu-yadav` | **trackly** | [trackly.jishuyadav.com](https://trackly.jishuyadav.com) | [dev-trackly.jishuyadav.com](https://dev-trackly.jishuyadav.com) | 🟢 prod (`:8095`) / 🟢 dev (`:18095`) |
 | `syshcndr` | **my-webserver** | [suyashchandra.com](https://suyashchandra.com) | [dev.suyashchandra.com](https://dev.suyashchandra.com) | 🟢 prod (`:80`) / 🟢 dev (`:18080`) |
 | `syshcndr` | **snowball-game** | [snowball.suyashchandra.com](https://snowball.suyashchandra.com) | [dev-snowball.suyashchandra.com](https://dev-snowball.suyashchandra.com) | 🟢 prod (`:8085`) / 🟢 dev (`:18085`) |
