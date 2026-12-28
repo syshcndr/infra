@@ -292,13 +292,9 @@ jobs:
           git push -u origin main
           git push -u origin dev
 
-          # Register new app in that owner's Delete App dropdown
+          # Register new app in Delete App & Repo dropdown
           if [ -n "$SUYASH_PAT" ]; then
-            if [ "$OWNER" = "jishu-yadav" ]; then
-              DEL_FILE=".github/workflows/delete-app-jishu.yml"
-            else
-              DEL_FILE=".github/workflows/delete-app-suyash.yml"
-            fi
+            DEL_FILE=".github/workflows/delete-app-repo.yml"
             INFRA_DIR="$(mktemp -d)"
             git clone "https://x-access-token:${SUYASH_PAT}@github.com/${INFRA_OWNER}/infra.git" "$INFRA_DIR"
             cd "$INFRA_DIR"

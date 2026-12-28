@@ -1,17 +1,18 @@
-name: Delete App (Suyash)
+name: Delete App & Repo
 
 on:
   workflow_dispatch:
     inputs:
       app_name:
-        description: "Select Suyash's app / repository to delete"
+        description: "Select app / repository to delete"
         required: true
         type: choice
         default: "custom"
         options:
           - test
-          - my-webserver
+          - trackly
           - snowball-game
+          - my-webserver
           - custom
       custom_app_name:
         description: "Only used if 'custom' is selected above"
@@ -39,14 +40,17 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Validate actor & inputs
+      - name: Auto-detect owner & validate inputs
         id: cfg
         run: |
           ACTOR="$(echo "${{ github.actor }}" | tr '[:upper:]' '[:lower:]')"
-          if [ "$ACTOR" != "syshcndr" ]; then
-            echo "::error::Only syshcndr can run Delete App (Suyash). Use 'Delete App (Jishu)' instead."
-            exit 1
-          fi
+          case "$ACTOR" in
+            syshcndr|jishu-yadav) OWNER="$ACTOR" ;;
+            *)
+              echo "::error::Unsupported GitHub actor '${ACTOR}'."
+              exit 1
+              ;;
+          esac
 
           SELECTED="${{ inputs.app_name }}"
           if [ "$SELECTED" = "custom" ]; then
@@ -74,7 +78,7 @@ jobs:
           esac
 
           echo "app=${APP}" >> "$GITHUB_OUTPUT"
-          echo "owner=syshcndr" >> "$GITHUB_OUTPUT"
+          echo "owner=${OWNER}" >> "$GITHUB_OUTPUT"
 
       - name: Install cloudflared for SSH over Cloudflare Tunnel
         if: ${{ inputs.remove_from_server != 'none' }}
@@ -101,9 +105,22 @@ jobs:
       - name: Delete GitHub repository
         if: ${{ inputs.delete_github_repo }}
         env:
-          GH_TOKEN: ${{ secrets.REPO_ADMIN_TOKEN }}
+          OWNER: ${{ steps.cfg.outputs.owner }}
+          SUYASH_PAT: ${{ secrets.REPO_ADMIN_TOKEN }}
+          JISHU_PAT: ${{ secrets.JISHU_REPO_ADMIN_TOKEN }}
         run: |
-          FULL="syshcndr/${{ steps.cfg.outputs.app }}"
+          if [ "$OWNER" = "jishu-yadav" ]; then
+            export GH_TOKEN="$JISHU_PAT"
+            TOKEN_NAME="JISHU_REPO_ADMIN_TOKEN"
+          else
+            export GH_TOKEN="$SUYASH_PAT"
+            TOKEN_NAME="REPO_ADMIN_TOKEN"
+          fi
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::Missing secret ${TOKEN_NAME} in syshcndr/infra (must include 'delete_repo' scope)."
+            exit 1
+          fi
+          FULL="${OWNER}/${{ steps.cfg.outputs.app }}"
           if gh repo view "$FULL" >/dev/null 2>&1; then
             gh repo delete "$FULL" --yes
             echo "==> Deleted GitHub repo ${FULL}"
@@ -111,7 +128,7 @@ jobs:
             echo "==> GitHub repo ${FULL} not found (already deleted)"
           fi
 
-      - name: Remove deleted app from Suyash's dropdown
+      - name: Remove deleted app from dropdown list
         if: ${{ inputs.remove_from_server == 'all' && inputs.delete_github_repo }}
         env:
           GH_TOKEN: ${{ secrets.REPO_ADMIN_TOKEN }}
@@ -124,24 +141,25 @@ jobs:
           python3 - "$APP_TO_REMOVE" <<'PYEOF'
           import pathlib, sys
           app = sys.argv[1]
-          p = pathlib.Path(".github/workflows/delete-app-suyash.yml")
-          lines = p.read_text().splitlines()
-          target = f"          - {app}"
-          new_lines = [l for l in lines if l != target]
-          if new_lines != lines:
-              p.write_text("\n".join(new_lines) + "\n")
+          p = pathlib.Path(".github/workflows/delete-app-repo.yml")
+          if p.is_file():
+              lines = p.read_text().splitlines()
+              target = f"          - {app}"
+              new_lines = [l for l in lines if l != target]
+              if new_lines != lines:
+                  p.write_text("\n".join(new_lines) + "\n")
           PYEOF
           if ! git diff --quiet; then
             git config user.name "Suyash Infra Bot"
             git config user.email "infra-bot@suyashchandra.com"
-            git add .github/workflows/delete-app-suyash.yml
-            git commit -m "Remove ${APP_TO_REMOVE} from Suyash delete dropdown"
+            git add .github/workflows/delete-app-repo.yml
+            git commit -m "Remove ${APP_TO_REMOVE} from delete dropdown"
             git push origin main
           fi
 
       - name: Write summary
         run: |
-          echo "### Teardown Summary (syshcndr)" >> "$GITHUB_STEP_SUMMARY"
-          echo "- **App:** \`syshcndr/${{ steps.cfg.outputs.app }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Teardown Summary" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **App:** \`${{ steps.cfg.outputs.owner }}/${{ steps.cfg.outputs.app }}\`" >> "$GITHUB_STEP_SUMMARY"
           echo "- **Server stacks removed:** \`${{ inputs.remove_from_server }}\`" >> "$GITHUB_STEP_SUMMARY"
           echo "- **GitHub repo deleted:** \`${{ inputs.delete_github_repo }}\`" >> "$GITHUB_STEP_SUMMARY"
