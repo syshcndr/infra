@@ -81,7 +81,7 @@ jobs:
           if [ -z "$DOMAIN_VAL" ]; then
             [ "$OWNER" = "jishu-yadav" ] && DOMAIN_VAL="jishuyadav.com" || DOMAIN_VAL="suyashchandra.com"
           fi
-          TAG="v$(date -u +%Y.%m.%d)-${GITHUB_SHA::7}"
+          TAG="v${{ github.run_number }}"
           echo "app=${APP}" >> "$GITHUB_OUTPUT"
           echo "owner=${OWNER}" >> "$GITHUB_OUTPUT"
           echo "domain=${DOMAIN_VAL}" >> "$GITHUB_OUTPUT"
@@ -175,7 +175,7 @@ jobs:
             [ "$OWNER" = "jishu-yadav" ] && DOMAIN_VAL="jishuyadav.com" || DOMAIN_VAL="suyashchandra.com"
           fi
           SRC_TAG="${{ inputs.image_tag || 'dev' }}"
-          PROD_TAG="prod-$(date -u +%Y.%m.%d)-${GITHUB_SHA::7}"
+          PROD_TAG="prod-v${{ github.run_number }}"
           echo "app=${APP}" >> "$GITHUB_OUTPUT"
           echo "owner=${OWNER}" >> "$GITHUB_OUTPUT"
           echo "domain=${DOMAIN_VAL}" >> "$GITHUB_OUTPUT"
