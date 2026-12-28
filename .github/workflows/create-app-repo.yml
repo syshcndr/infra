@@ -118,6 +118,8 @@ jobs:
           mkdir -p .github/workflows
 
           # Caller deploy workflow pointing to syshcndr/infra
+          # Note: split '$' and '{{' so GitHub Actions does not interpolate the secret here!
+          SECRET_REF='$''{{ secrets.MACMINI_SSH_KEY }}'
           cat > .github/workflows/deploy.yml <<EOF
           name: Deploy to Mac mini
 
@@ -133,7 +135,7 @@ jobs:
                 mem_limit: "${MEM_LIMIT}"
                 subdomain: "${SUBDOMAIN}"
               secrets:
-                MACMINI_SSH_KEY: \${{ secrets.MACMINI_SSH_KEY }}
+                MACMINI_SSH_KEY: ${SECRET_REF}
           EOF
 
           # Starter app + Dockerfile
