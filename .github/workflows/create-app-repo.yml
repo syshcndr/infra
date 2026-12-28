@@ -254,6 +254,37 @@ jobs:
           git push -u origin main
           git push -u origin dev
 
+          # Register new app in Delete App & Repo dropdown
+          INFRA_DIR="$(mktemp -d)"
+          git clone "https://x-access-token:${GH_TOKEN}@github.com/${OWNER}/infra.git" "$INFRA_DIR"
+          cd "$INFRA_DIR"
+          python3 - "$REPO" <<'PYEOF'
+          import pathlib, sys
+          app = sys.argv[1]
+          p = pathlib.Path(".github/workflows/delete-app-repo.yml")
+          if p.is_file():
+              lines = p.read_text().splitlines()
+              entry = f"          - {app}"
+              if entry not in lines:
+                  out = []
+                  inserted = False
+                  for line in lines:
+                      if not inserted and line == "        options:":
+                          out.append(line)
+                          out.append(entry)
+                          inserted = True
+                      else:
+                          out.append(line)
+                  p.write_text("\n".join(out) + "\n")
+          PYEOF
+          if ! git diff --quiet; then
+            git config user.name "Suyash Infra Bot"
+            git config user.email "infra-bot@suyashchandra.com"
+            git add .github/workflows/delete-app-repo.yml
+            git commit -m "Add ${REPO} to delete dropdown"
+            git push origin main
+          fi
+
           echo "### Created & Triggered Deploy!" >> "$GITHUB_STEP_SUMMARY"
           echo "- **Repository:** https://github.com/${OWNER}/${REPO}" >> "$GITHUB_STEP_SUMMARY"
           echo "- **Prod URL:** https://${SUB}.suyashchandra.com" >> "$GITHUB_STEP_SUMMARY"

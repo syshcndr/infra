@@ -4,11 +4,22 @@ on:
   workflow_dispatch:
     inputs:
       app_name:
-        description: "App / repository name to delete (e.g. notes)"
+        description: "Select app / repository to delete"
         required: true
+        type: choice
+        options:
+          - notes
+          - trackly
+          - snowball-game
+          - my-webserver
+          - custom
+      custom_app_name:
+        description: "Only used if 'custom' is selected above"
+        required: false
         type: string
+        default: ""
       confirm_name:
-        description: "Type the exact same name again to confirm deletion"
+        description: "Type the exact app name again to confirm deletion"
         required: true
         type: string
       remove_from_server:
@@ -35,8 +46,19 @@ jobs:
       - name: Validate inputs & confirmation
         id: cfg
         run: |
-          APP="$(echo "${{ inputs.app_name }}" | tr '[:upper:]' '[:lower:]' | xargs)"
+          SELECTED="${{ inputs.app_name }}"
+          if [ "$SELECTED" = "custom" ]; then
+            RAW="${{ inputs.custom_app_name }}"
+          else
+            RAW="$SELECTED"
+          fi
+          APP="$(echo "$RAW" | tr '[:upper:]' '[:lower:]' | xargs)"
           CONFIRM="$(echo "${{ inputs.confirm_name }}" | tr '[:upper:]' '[:lower:]' | xargs)"
+
+          if [ -z "$APP" ]; then
+            echo "::error::App name is empty. Select an app or provide custom_app_name."
+            exit 1
+          fi
 
           if [ "$APP" != "$CONFIRM" ]; then
             echo "::error::Confirmation mismatch: app_name '${APP}' != confirm_name '${CONFIRM}'. Aborting."
@@ -49,7 +71,7 @@ jobs:
           fi
 
           case "$APP" in
-            cloudflare-tunnel|dockge|nextcloud|uptime-kuma|server-docs|server-backups|infra)
+            cloudflare-tunnel|dockge|nextcloud|uptime-kuma|server-docs|server-backups|infra|custom)
               echo "::error::'${APP}' is protected and cannot be deleted."
               exit 1
               ;;
@@ -99,6 +121,34 @@ jobs:
             echo "==> Deleted GitHub repo ${FULL}"
           else
             echo "==> GitHub repo ${FULL} not found (already deleted)"
+          fi
+
+      - name: Remove deleted app from dropdown list
+        if: ${{ inputs.remove_from_server == 'all' && inputs.delete_github_repo }}
+        env:
+          GH_TOKEN: ${{ secrets.REPO_ADMIN_TOKEN }}
+          APP_TO_REMOVE: ${{ steps.cfg.outputs.app }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then exit 0; fi
+          INFRA_DIR="$(mktemp -d)"
+          git clone "https://x-access-token:${GH_TOKEN}@github.com/${{ steps.cfg.outputs.owner }}/infra.git" "$INFRA_DIR"
+          cd "$INFRA_DIR"
+          python3 - "$APP_TO_REMOVE" <<'PYEOF'
+          import pathlib, sys
+          app = sys.argv[1]
+          p = pathlib.Path(".github/workflows/delete-app-repo.yml")
+          lines = p.read_text().splitlines()
+          target = f"          - {app}"
+          new_lines = [l for l in lines if l != target]
+          if new_lines != lines:
+              p.write_text("\n".join(new_lines) + "\n")
+          PYEOF
+          if ! git diff --quiet; then
+            git config user.name "Suyash Infra Bot"
+            git config user.email "infra-bot@suyashchandra.com"
+            git add .github/workflows/delete-app-repo.yml
+            git commit -m "Remove ${APP_TO_REMOVE} from delete dropdown"
+            git push origin main
           fi
 
       - name: Write summary
