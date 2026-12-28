@@ -129,6 +129,9 @@ jobs:
 
           jobs:
             deploy:
+              permissions:
+                contents: read
+                packages: write
               uses: ${OWNER}/infra/.github/workflows/deploy-macmini.yml@main
               with:
                 container_port: "${PORT}"
