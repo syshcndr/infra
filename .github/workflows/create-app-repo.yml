@@ -35,10 +35,19 @@ on:
         type: string
         default: "256m"
       subdomain:
-        description: "Custom subdomain (optional; defaults to repo name)"
+        description: "Custom subdomain (optional; defaults to repo name, use '@' for root domain)"
         required: false
         type: string
         default: ""
+      domain:
+        description: "Target domain (auto = suyashchandra.com for syshcndr, jishuyadav.com for jishu-yadav)"
+        required: false
+        type: choice
+        default: "auto"
+        options:
+          - auto
+          - suyashchandra.com
+          - jishuyadav.com
 
 jobs:
   scaffold-repo:
@@ -78,10 +87,15 @@ jobs:
               exit 1
               ;;
           esac
-          if [ "$OWNER" = "jishu-yadav" ]; then
-            APP_DOMAIN="jishuyadav.com"
+          CHOSEN_DOMAIN="${{ inputs.domain }}"
+          if [ -z "$CHOSEN_DOMAIN" ] || [ "$CHOSEN_DOMAIN" = "auto" ]; then
+            if [ "$OWNER" = "jishu-yadav" ]; then
+              APP_DOMAIN="jishuyadav.com"
+            else
+              APP_DOMAIN="suyashchandra.com"
+            fi
           else
-            APP_DOMAIN="suyashchandra.com"
+            APP_DOMAIN="$CHOSEN_DOMAIN"
           fi
           INFRA_OWNER="${{ github.repository_owner }}"
           echo "repo=${REPO}" >> "$GITHUB_OUTPUT"
@@ -194,6 +208,7 @@ jobs:
                 container_port: "${PORT}"
                 mem_limit: "${MEM_LIMIT}"
                 subdomain: "${SUBDOMAIN}"
+                domain: "${{ steps.cfg.outputs.domain }}"
                 action: ${ACTION_REF}
                 image_tag: ${TAG_REF}
               secrets:
@@ -290,11 +305,18 @@ jobs:
 
           SUB="${SUBDOMAIN:-$REPO}"
           APP_DOMAIN="${{ steps.cfg.outputs.domain }}"
+          if [ "$SUB" = "@" ]; then
+            PROD_URL="https://${APP_DOMAIN}"
+            DEV_URL="https://dev.${APP_DOMAIN}"
+          else
+            PROD_URL="https://${SUB}.${APP_DOMAIN}"
+            DEV_URL="https://dev-${SUB}.${APP_DOMAIN}"
+          fi
           cat > README.md <<EOF
           # ${REPO}
 
-          - **Prod:** https://${SUB}.${APP_DOMAIN} (\`main\` branch)
-          - **Dev:** https://dev-${SUB}.${APP_DOMAIN} (\`dev\` branch)
+          - **Prod:** ${PROD_URL} (\`main\` branch)
+          - **Dev:** ${DEV_URL} (\`dev\` branch)
 
           Auto-provisioned from \`${INFRA_OWNER}/infra\`.
           EOF
@@ -351,5 +373,5 @@ jobs:
           echo "### Created & Triggered Deploy!" >> "$GITHUB_STEP_SUMMARY"
           echo "- **Repository:** https://github.com/${OWNER}/${REPO}" >> "$GITHUB_STEP_SUMMARY"
           echo "- **GHCR Image:** \`ghcr.io/${OWNER}/${REPO}\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "- **Prod URL:** https://${SUB}.${APP_DOMAIN}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- **Dev URL:** https://dev-${SUB}.${APP_DOMAIN}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Prod URL:** ${PROD_URL}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Dev URL:** ${DEV_URL}" >> "$GITHUB_STEP_SUMMARY"
