@@ -9,7 +9,6 @@ on:
         type: choice
         default: "custom"
         options:
-          - syshcndr/test
           - jishu-yadav/trackly
           - syshcndr/snowball-game
           - syshcndr/my-webserver
