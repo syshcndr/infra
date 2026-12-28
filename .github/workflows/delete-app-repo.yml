@@ -141,11 +141,11 @@ jobs:
 
           # Find any container packages linked to OWNER/APP or named APP
           if LIST_JSON=$(gh api --paginate "user/packages?package_type=container" 2>/dev/null); then
-            PKGS_TO_DELETE=$(echo "$LIST_JSON" | python3 - "$FULL" "$APP" <<'PYEOF'
-          import json, sys
+            PKGS_TO_DELETE=$(LIST_JSON="$LIST_JSON" python3 - "$FULL" "$APP" <<'PYEOF'
+          import json, os, sys
           full = sys.argv[1].lower()
           app = sys.argv[2].lower()
-          raw = sys.stdin.read().strip()
+          raw = (os.environ.get("LIST_JSON") or "").strip()
           if not raw:
               sys.exit(0)
           dec = json.JSONDecoder()
@@ -181,11 +181,15 @@ jobs:
           while IFS= read -r PKG; do
             [ -z "$PKG" ] && continue
             ENCODED_PKG=$(python3 -c "import urllib.parse, sys; print(urllib.parse.quote(sys.argv[1], safe=''))" "$PKG")
-            if gh api -X DELETE "user/packages/container/${ENCODED_PKG}" >/dev/null 2>&1; then
+            OUT=$(gh api -X DELETE "user/packages/container/${ENCODED_PKG}" 2>&1) && {
               echo "==> Deleted GHCR container package: ghcr.io/${OWNER}/${PKG}"
-            else
-              echo "::warning::Could not delete GHCR package 'ghcr.io/${OWNER}/${PKG}' (it may not exist or ${TOKEN_NAME} needs 'delete:packages' scope)."
-            fi
+            } || {
+              if echo "$OUT" | grep -q "HTTP 404"; then
+                echo "==> No GHCR package 'ghcr.io/${OWNER}/${PKG}' to delete (404)"
+              else
+                echo "::warning::Could not delete GHCR package 'ghcr.io/${OWNER}/${PKG}': ${OUT}"
+              fi
+            }
           done <<< "$PKGS_TO_DELETE"
 
       - name: Delete GitHub repository
