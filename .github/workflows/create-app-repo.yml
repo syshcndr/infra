@@ -125,6 +125,7 @@ jobs:
           fi
 
       - name: Create GitHub repository & copy MACMINI_SSH_KEY secret
+        id: create
         env:
           OWNER: ${{ steps.cfg.outputs.owner }}
           SUYASH_PAT: ${{ secrets.REPO_ADMIN_TOKEN }}
@@ -141,6 +142,7 @@ jobs:
           printf '%s' "$MACMINI_SSH_KEY" | gh secret set MACMINI_SSH_KEY --repo "$FULL"
 
       - name: Scaffold starter files & push main + dev branches
+        id: scaffold
         env:
           OWNER: ${{ steps.cfg.outputs.owner }}
           INFRA_OWNER: ${{ steps.cfg.outputs.infra_owner }}
@@ -336,7 +338,81 @@ jobs:
           git push -u origin main
           git push -u origin dev
 
-          # Register new app in Delete App & Repo dropdown
+          echo "prod_url=${PROD_URL}" >> "$GITHUB_OUTPUT"
+          echo "dev_url=${DEV_URL}" >> "$GITHUB_OUTPUT"
+
+      - name: Wait for initial scaffold Actions runs & verify
+        id: verify
+        env:
+          OWNER: ${{ steps.cfg.outputs.owner }}
+          REPO: ${{ steps.cfg.outputs.repo }}
+          SUYASH_PAT: ${{ secrets.REPO_ADMIN_TOKEN }}
+          JISHU_PAT: ${{ secrets.JISHU_REPO_ADMIN_TOKEN }}
+        run: |
+          if [ "$OWNER" = "jishu-yadav" ]; then
+            export GH_TOKEN="$JISHU_PAT"
+          else
+            export GH_TOKEN="$SUYASH_PAT"
+          fi
+          FULL="${OWNER}/${REPO}"
+          echo "==> Waiting for initial GitHub Actions runs on ${FULL} (main & dev)..."
+
+          # Wait up to 60s for at least 1 workflow run to be registered
+          RUNS_FOUND=0
+          for _ in $(seq 1 12); do
+            COUNT=$(gh api "repos/${FULL}/actions/runs?per_page=10" --jq '.workflow_runs | length' 2>/dev/null || echo 0)
+            if [ "${COUNT:-0}" -ge 1 ]; then
+              RUNS_FOUND=1
+              break
+            fi
+            sleep 5
+          done
+
+          if [ "$RUNS_FOUND" -ne 1 ]; then
+            echo "::error::No GitHub Actions runs triggered after initial scaffold push on ${FULL}."
+            exit 1
+          fi
+
+          # Poll up to 6 minutes (36 x 10s) for all initial runs to complete
+          for attempt in $(seq 1 36); do
+            STATUS_SUMMARY=$(gh api "repos/${FULL}/actions/runs?per_page=10" | python3 - <<'PYEOF'
+          import json, sys
+          runs = json.load(sys.stdin).get("workflow_runs", [])
+          failed = [r for r in runs if r.get("status") == "completed" and r.get("conclusion") != "success"]
+          pending = [r for r in runs if r.get("status") != "completed"]
+          if failed:
+              r = failed[0]
+              print(f"FAILED|{r.get('head_branch')}|{r.get('conclusion')}|{r.get('html_url')}")
+          elif not pending and runs:
+              print(f"SUCCESS|{len(runs)}")
+          else:
+              print(f"PENDING|{len(pending)}/{len(runs)}")
+          PYEOF
+            )
+            STATE="${STATUS_SUMMARY%%|*}"
+            echo "  [check ${attempt}/36] ${STATUS_SUMMARY}"
+            if [ "$STATE" = "FAILED" ]; then
+              echo "::error::Initial scaffold GitHub Actions failed (${STATUS_SUMMARY}). Triggering full rollback."
+              exit 1
+            elif [ "$STATE" = "SUCCESS" ]; then
+              echo "==> All initial GitHub Actions runs succeeded!"
+              exit 0
+            fi
+            sleep 10
+          done
+
+          echo "::error::Timed out waiting for initial scaffold GitHub Actions runs on ${FULL}. Triggering full rollback."
+          exit 1
+
+      - name: Register new app in Delete App & Repo dropdown
+        env:
+          OWNER: ${{ steps.cfg.outputs.owner }}
+          REPO: ${{ steps.cfg.outputs.repo }}
+          INFRA_OWNER: ${{ steps.cfg.outputs.infra_owner }}
+          SUYASH_PAT: ${{ secrets.REPO_ADMIN_TOKEN }}
+          PROD_URL: ${{ steps.scaffold.outputs.prod_url }}
+          DEV_URL: ${{ steps.scaffold.outputs.dev_url }}
+        run: |
           if [ -n "$SUYASH_PAT" ]; then
             DEL_FILE=".github/workflows/delete-app-repo.yml"
             INFRA_DIR="$(mktemp -d)"
@@ -370,8 +446,99 @@ jobs:
             fi
           fi
 
-          echo "### Created & Triggered Deploy!" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Created & Verified Deploy!" >> "$GITHUB_STEP_SUMMARY"
           echo "- **Repository:** https://github.com/${OWNER}/${REPO}" >> "$GITHUB_STEP_SUMMARY"
           echo "- **GHCR Image:** \`ghcr.io/${OWNER}/${REPO}\`" >> "$GITHUB_STEP_SUMMARY"
           echo "- **Prod URL:** ${PROD_URL}" >> "$GITHUB_STEP_SUMMARY"
           echo "- **Dev URL:** ${DEV_URL}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Rollback everything if initial scaffold failed
+        if: ${{ failure() && steps.create.outcome == 'success' }}
+        env:
+          OWNER: ${{ steps.cfg.outputs.owner }}
+          REPO: ${{ steps.cfg.outputs.repo }}
+          SUYASH_PAT: ${{ secrets.REPO_ADMIN_TOKEN }}
+          JISHU_PAT: ${{ secrets.JISHU_REPO_ADMIN_TOKEN }}
+          SSH_KEY: ${{ secrets.MACMINI_SSH_KEY }}
+          SSH_USER: ${{ secrets.MACMINI_SSH_USER || 'suyash' }}
+        run: |
+          FULL="${OWNER}/${REPO}"
+          echo "==> Initial scaffold failed for ${FULL} — rolling back everything!"
+
+          # 1. Clean up any Mac mini stacks, ports, and Cloudflare routes
+          if [ -n "$SSH_KEY" ]; then
+            curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /usr/local/bin/cloudflared
+            chmod +x /usr/local/bin/cloudflared
+            mkdir -p ~/.ssh
+            printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy
+            chmod 600 ~/.ssh/id_deploy
+            ssh -i ~/.ssh/id_deploy \
+              -o StrictHostKeyChecking=no \
+              -o ProxyCommand="cloudflared access ssh --hostname %h" \
+              "${SSH_USER}@ssh.suyashchandra.com" \
+              "~/stacks/teardown.sh '${REPO}' 'all'" || echo "::warning::Mac mini teardown returned non-zero (continuing rollback)"
+          fi
+
+          # 2. Select owner PAT for GitHub cleanup
+          if [ "$OWNER" = "jishu-yadav" ]; then
+            export GH_TOKEN="$JISHU_PAT"
+            TOKEN_NAME="JISHU_REPO_ADMIN_TOKEN"
+          else
+            export GH_TOKEN="$SUYASH_PAT"
+            TOKEN_NAME="REPO_ADMIN_TOKEN"
+          fi
+
+          # 3. Delete any GHCR container packages associated with the repo
+          if [ -n "$GH_TOKEN" ]; then
+            PKGS_TO_DELETE=""
+            if LIST_JSON=$(gh api --paginate "user/packages?package_type=container" 2>/dev/null); then
+              PKGS_TO_DELETE=$(echo "$LIST_JSON" | python3 - "$FULL" "$REPO" <<'PYEOF'
+          import json, sys
+          full, app = sys.argv[1].lower(), sys.argv[2].lower()
+          raw = sys.stdin.read().strip()
+          if not raw:
+              sys.exit(0)
+          dec = json.JSONDecoder()
+          idx, items = 0, []
+          while idx < len(raw):
+              while idx < len(raw) and raw[idx].isspace():
+                  idx += 1
+              if idx >= len(raw):
+                  break
+              obj, idx = dec.raw_decode(raw, idx)
+              if isinstance(obj, list):
+                  items.extend(obj)
+          names = set()
+          for pkg in items:
+              name = (pkg.get("name") or "").strip()
+              repo_full = ((pkg.get("repository") or {}).get("full_name") or "").lower()
+              if name and (repo_full == full or name.lower() == app):
+                  names.add(name)
+          for n in sorted(names):
+              print(n)
+          PYEOF
+              )
+            else
+              PKGS_TO_DELETE="$REPO"
+            fi
+            while IFS= read -r PKG; do
+              [ -z "$PKG" ] && continue
+              ENCODED_PKG=$(python3 -c "import urllib.parse, sys; print(urllib.parse.quote(sys.argv[1], safe=''))" "$PKG")
+              if gh api -X DELETE "user/packages/container/${ENCODED_PKG}" >/dev/null 2>&1; then
+                echo "==> Deleted GHCR container package: ghcr.io/${OWNER}/${PKG}"
+              else
+                echo "::warning::Could not delete GHCR package 'ghcr.io/${OWNER}/${PKG}' (may not exist or ${TOKEN_NAME} needs 'delete:packages' scope)."
+              fi
+            done <<< "$PKGS_TO_DELETE"
+
+            # 4. Permanently delete the newly created GitHub repository
+            if gh repo view "$FULL" >/dev/null 2>&1; then
+              gh repo delete "$FULL" --yes
+              echo "==> Deleted failed GitHub repo ${FULL}"
+            fi
+          fi
+
+          echo "### Initial Scaffold Failed — Rolled Back Everything" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Repository deleted:** \`${FULL}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **GHCR packages cleaned:** attempted for \`ghcr.io/${OWNER}/${REPO}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Mac mini stacks & Cloudflare routes:** torn down (\`all\`)" >> "$GITHUB_STEP_SUMMARY"
