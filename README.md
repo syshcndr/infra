@@ -46,3 +46,15 @@ jobs:
 
 - Pushing to `dev` deploys `<app>-dev` (`https://dev-<app>.suyashchandra.com`).
 - Merging to `main` deploys `<app>-prod` (`https://<app>.suyashchandra.com`).
+
+## Live Deployed Apps
+
+<!-- APPS_TABLE_START -->
+_Last synced from Mac mini: `2026-12-28 15:16 UTC`_
+
+| Owner | App | Prod | Dev | Status |
+|---|---|---|---|---|
+| `jishu-yadav` | **trackly** | [trackly.jishuyadav.com](https://trackly.jishuyadav.com) | [dev-trackly.jishuyadav.com](https://dev-trackly.jishuyadav.com) | 🟢 prod (`:8095`) / 🟢 dev (`:18095`) |
+| `syshcndr` | **my-webserver** | [suyashchandra.com](https://suyashchandra.com) | [dev.suyashchandra.com](https://dev.suyashchandra.com) | 🟢 prod (`:80`) / 🟢 dev (`:18080`) |
+| `syshcndr` | **snowball-game** | [snowball.suyashchandra.com](https://snowball.suyashchandra.com) | [dev-snowball.suyashchandra.com](https://dev-snowball.suyashchandra.com) | 🟢 prod (`:8085`) / 🟢 dev (`:18085`) |
+<!-- APPS_TABLE_END -->
