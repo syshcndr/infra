@@ -78,9 +78,15 @@ jobs:
               exit 1
               ;;
           esac
+          if [ "$OWNER" = "jishu-yadav" ]; then
+            APP_DOMAIN="jishuyadav.com"
+          else
+            APP_DOMAIN="suyashchandra.com"
+          fi
           INFRA_OWNER="${{ github.repository_owner }}"
           echo "repo=${REPO}" >> "$GITHUB_OUTPUT"
           echo "owner=${OWNER}" >> "$GITHUB_OUTPUT"
+          echo "domain=${APP_DOMAIN}" >> "$GITHUB_OUTPUT"
           echo "infra_owner=${INFRA_OWNER}" >> "$GITHUB_OUTPUT"
           echo "port=${PORT}" >> "$GITHUB_OUTPUT"
 
@@ -117,7 +123,7 @@ jobs:
             export GH_TOKEN="$SUYASH_PAT"
           fi
           FULL="${OWNER}/${{ steps.cfg.outputs.repo }}"
-          gh repo create "$FULL" --"${{ inputs.visibility }}" --description "App deployed to Mac mini (${{ steps.cfg.outputs.repo }}.suyashchandra.com)"
+          gh repo create "$FULL" --"${{ inputs.visibility }}" --description "App deployed to Mac mini (${{ steps.cfg.outputs.repo }}.${{ steps.cfg.outputs.domain }})"
           printf '%s' "$MACMINI_SSH_KEY" | gh secret set MACMINI_SSH_KEY --repo "$FULL"
 
       - name: Scaffold starter files & push main + dev branches
@@ -268,13 +274,14 @@ jobs:
           fi
 
           SUB="${SUBDOMAIN:-$REPO}"
+          APP_DOMAIN="${{ steps.cfg.outputs.domain }}"
           cat > README.md <<EOF
           # ${REPO}
 
-          - **Prod:** https://${SUB}.suyashchandra.com (\`main\` branch)
-          - **Dev:** https://dev-${SUB}.suyashchandra.com (\`dev\` branch)
+          - **Prod:** https://${SUB}.${APP_DOMAIN} (\`main\` branch)
+          - **Dev:** https://dev-${SUB}.${APP_DOMAIN} (\`dev\` branch)
 
-          Auto-provisioned from \`${OWNER}/infra\`.
+          Auto-provisioned from \`${INFRA_OWNER}/infra\`.
           EOF
 
           # Remove leading indentation from heredocs
@@ -329,5 +336,5 @@ jobs:
           echo "### Created & Triggered Deploy!" >> "$GITHUB_STEP_SUMMARY"
           echo "- **Repository:** https://github.com/${OWNER}/${REPO}" >> "$GITHUB_STEP_SUMMARY"
           echo "- **GHCR Image:** \`ghcr.io/${OWNER}/${REPO}\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "- **Prod URL:** https://${SUB}.suyashchandra.com" >> "$GITHUB_STEP_SUMMARY"
-          echo "- **Dev URL:** https://dev-${SUB}.suyashchandra.com" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Prod URL:** https://${SUB}.${APP_DOMAIN}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Dev URL:** https://dev-${SUB}.${APP_DOMAIN}" >> "$GITHUB_STEP_SUMMARY"

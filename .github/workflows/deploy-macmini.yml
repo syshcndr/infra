@@ -25,6 +25,11 @@ on:
         required: false
         type: string
         default: ""
+      domain:
+        description: "Base domain (defaults to jishuyadav.com for jishu-yadav, suyashchandra.com otherwise)"
+        required: false
+        type: string
+        default: ""
       compose_file:
         description: "Optional path to a custom compose.yaml in the repo (for apps with DBs)"
         required: false
@@ -80,8 +85,17 @@ jobs:
             SHORT_SHA="${GITHUB_SHA::7}"
             TAG="${ENV_NAME}-${SHORT_SHA}"
           fi
+          DOMAIN_VAL="${{ inputs.domain }}"
+          if [ -z "$DOMAIN_VAL" ]; then
+            if [ "$OWNER" = "jishu-yadav" ]; then
+              DOMAIN_VAL="jishuyadav.com"
+            else
+              DOMAIN_VAL="suyashchandra.com"
+            fi
+          fi
           echo "app=${APP}" >> "$GITHUB_OUTPUT"
           echo "owner=${OWNER}" >> "$GITHUB_OUTPUT"
+          echo "domain=${DOMAIN_VAL}" >> "$GITHUB_OUTPUT"
           echo "env=${ENV_NAME}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "image=ghcr.io/${OWNER}/${APP}" >> "$GITHUB_OUTPUT"
@@ -148,6 +162,7 @@ jobs:
              CONTAINER_PORT='${{ inputs.container_port }}' \
              MEM_LIMIT='${{ inputs.mem_limit }}' \
              SUBDOMAIN='${{ inputs.subdomain }}' \
+             DOMAIN='${{ steps.meta.outputs.domain }}' \
              COMPOSE_B64='${COMPOSE_B64}' \
              ENV_B64='${ENV_B64}' \
              ~/stacks/deploy.sh '${{ steps.meta.outputs.app }}' '${{ steps.meta.outputs.env }}' '${{ steps.meta.outputs.tag }}'"
