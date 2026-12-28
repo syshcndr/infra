@@ -152,23 +152,37 @@ jobs:
 
           mkdir -p .github/workflows
 
-          # Caller deploy workflow pointing to syshcndr/infra
+          # Caller deploy workflow pointing to syshcndr/infra (snowballgame build-dev + promote-prod pattern)
           # Note: split '$' and '{{' so GitHub Actions does not interpolate expressions here!
           SECRET_REF='$''{{ secrets.MACMINI_SSH_KEY }}'
-          PROMOTE_REF='$''{{ github.event_name == '\''workflow_dispatch'\'' && inputs.promote_from_dev }}'
+          ACTION_REF='$''{{ inputs.action || '\'''\'' }}'
+          TAG_REF='$''{{ inputs.image_tag || '\''dev'\'' }}'
+          CONC_REF='$''{{ github.ref_name }}'
           cat > .github/workflows/deploy.yml <<EOF
-          name: Deploy to Mac mini
+          name: Build & Deploy ${REPO}
 
           on:
             push:
               branches: [dev, main]
             workflow_dispatch:
               inputs:
-                promote_from_dev:
-                  description: "Promote exact tested dev image to prod (no rebuild)"
+                action:
+                  description: "Action to run"
                   required: true
-                  type: boolean
-                  default: true
+                  default: build-dev
+                  type: choice
+                  options:
+                    - build-dev
+                    - promote-prod
+                image_tag:
+                  description: "Source image tag to promote or rollback to prod (defaults to dev)"
+                  required: false
+                  default: dev
+                  type: string
+
+          concurrency:
+            group: deploy-${REPO}-${CONC_REF}
+            cancel-in-progress: false
 
           jobs:
             deploy:
@@ -180,7 +194,8 @@ jobs:
                 container_port: "${PORT}"
                 mem_limit: "${MEM_LIMIT}"
                 subdomain: "${SUBDOMAIN}"
-                promote_from_dev: ${PROMOTE_REF}
+                action: ${ACTION_REF}
+                image_tag: ${TAG_REF}
               secrets:
                 MACMINI_SSH_KEY: ${SECRET_REF}
           EOF

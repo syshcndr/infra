@@ -1,5 +1,5 @@
-# Put this file in a central repo, e.g. syshcndr/infra/.github/workflows/deploy-macmini.yml
-# Then any new app repo can call it with a ~15-line caller workflow.
+# Central reusable workflow in syshcndr/infra/.github/workflows/deploy-macmini.yml
+# Matches the immutable build-dev + zero-rebuild promote-prod/rollback pattern.
 name: Reusable Deploy to Mac mini
 
 on:
@@ -40,11 +40,16 @@ on:
         required: false
         type: string
         default: "Dockerfile"
-      promote_from_dev:
-        description: "Skip build and promote exact image running in dev to prod"
+      action:
+        description: "Action for workflow_dispatch (build-dev or promote-prod)"
         required: false
-        type: boolean
-        default: false
+        type: string
+        default: ""
+      image_tag:
+        description: "Source image tag to promote or rollback to prod (defaults to dev)"
+        required: false
+        type: string
+        default: "dev"
     secrets:
       MACMINI_SSH_KEY:
         required: true
@@ -55,7 +60,8 @@ on:
         required: false
 
 jobs:
-  build-and-deploy:
+  build-and-deploy-dev:
+    if: (github.event_name == 'push' && github.ref_name == 'dev') || (github.event_name == 'workflow_dispatch' && inputs.action == 'build-dev')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -63,57 +69,37 @@ jobs:
 
     steps:
       - name: Checkout repository
-        if: ${{ !inputs.promote_from_dev }}
         uses: actions/checkout@v4
 
-      - name: Resolve metadata
+      - name: Resolve metadata & immutable version tag
         id: meta
         run: |
           RAW_APP="${{ inputs.app_name || github.event.repository.name }}"
           APP="$(echo "$RAW_APP" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9-]+/-/g; s/^-+|-+$//g')"
           OWNER="$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')"
-          BRANCH="${{ github.ref_name }}"
-          if [ "${{ inputs.promote_from_dev }}" = "true" ]; then
-            ENV_NAME="prod"
-            TAG="from-dev"
-          else
-            if [ "$BRANCH" = "main" ] || [ "$BRANCH" = "master" ]; then
-              ENV_NAME="prod"
-            else
-              ENV_NAME="dev"
-            fi
-            SHORT_SHA="${GITHUB_SHA::7}"
-            TAG="${ENV_NAME}-${SHORT_SHA}"
-          fi
           DOMAIN_VAL="${{ inputs.domain }}"
           if [ -z "$DOMAIN_VAL" ]; then
-            if [ "$OWNER" = "jishu-yadav" ]; then
-              DOMAIN_VAL="jishuyadav.com"
-            else
-              DOMAIN_VAL="suyashchandra.com"
-            fi
+            [ "$OWNER" = "jishu-yadav" ] && DOMAIN_VAL="jishuyadav.com" || DOMAIN_VAL="suyashchandra.com"
           fi
+          TAG="v$(date -u +%Y.%m.%d)-${GITHUB_SHA::7}"
           echo "app=${APP}" >> "$GITHUB_OUTPUT"
           echo "owner=${OWNER}" >> "$GITHUB_OUTPUT"
           echo "domain=${DOMAIN_VAL}" >> "$GITHUB_OUTPUT"
-          echo "env=${ENV_NAME}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "image=ghcr.io/${OWNER}/${APP}" >> "$GITHUB_OUTPUT"
+          echo "Building version: ${TAG}"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
 
       - name: Log in to GHCR
-        if: ${{ !inputs.promote_from_dev }}
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Set up Docker Buildx
-        if: ${{ !inputs.promote_from_dev }}
-        uses: docker/setup-buildx-action@v3
-
-      - name: Build and push linux/amd64 image
-        if: ${{ !inputs.promote_from_dev }}
+      - name: Build & push linux/amd64 image (once)
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -122,25 +108,24 @@ jobs:
           push: true
           tags: |
             ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}
-            ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.env }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+            ${{ steps.meta.outputs.image }}:dev
+          cache-from: type=gha,scope=${{ steps.meta.outputs.app }}
+          cache-to: type=gha,mode=max,scope=${{ steps.meta.outputs.app }}
 
-      - name: Install cloudflared for SSH over Cloudflare Tunnel
+      - name: Install cloudflared
         run: |
           curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /usr/local/bin/cloudflared
           chmod +x /usr/local/bin/cloudflared
 
-      - name: Deploy to Mac mini (auto-provisions if new)
+      - name: Deploy versioned image to dev on Mac mini
         env:
           SSH_KEY: ${{ secrets.MACMINI_SSH_KEY }}
           SSH_USER: ${{ secrets.MACMINI_SSH_USER || 'suyash' }}
           APP_ENV_VARS: ${{ secrets.APP_ENV_VARS }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          mkdir -p ~/.ssh
-          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy
-          chmod 600 ~/.ssh/id_deploy
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
 
           COMPOSE_B64=""
           if [ -n "${{ inputs.compose_file }}" ] && [ -f "${{ inputs.compose_file }}" ]; then
@@ -152,12 +137,13 @@ jobs:
             ENV_B64="$(printf '%s' "$APP_ENV_VARS" | base64 -w 0)"
           fi
 
-          ssh -i ~/.ssh/id_deploy \
+          printf '%s' "$GHCR_TOKEN" | ssh -i ~/.ssh/id_deploy \
             -o StrictHostKeyChecking=no \
+            -o BatchMode=yes \
             -o ProxyCommand="cloudflared access ssh --hostname %h" \
             "${SSH_USER}@ssh.suyashchandra.com" \
-            "GHCR_USER='${{ steps.meta.outputs.owner }}' \
-             GHCR_TOKEN='${GHCR_TOKEN}' \
+            "GHCR_TOKEN=\$(cat) \
+             GHCR_USER='${{ steps.meta.outputs.owner }}' \
              IMAGE_REPO='${{ steps.meta.outputs.image }}' \
              CONTAINER_PORT='${{ inputs.container_port }}' \
              MEM_LIMIT='${{ inputs.mem_limit }}' \
@@ -165,4 +151,117 @@ jobs:
              DOMAIN='${{ steps.meta.outputs.domain }}' \
              COMPOSE_B64='${COMPOSE_B64}' \
              ENV_B64='${ENV_B64}' \
-             ~/stacks/deploy.sh '${{ steps.meta.outputs.app }}' '${{ steps.meta.outputs.env }}' '${{ steps.meta.outputs.tag }}'"
+             ~/stacks/deploy.sh '${{ steps.meta.outputs.app }}' dev '${{ steps.meta.outputs.tag }}'"
+
+  promote-and-deploy-prod:
+    if: (github.event_name == 'push' && (github.ref_name == 'main' || github.ref_name == 'master')) || (github.event_name == 'workflow_dispatch' && inputs.action == 'promote-prod')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve metadata
+        id: meta
+        run: |
+          RAW_APP="${{ inputs.app_name || github.event.repository.name }}"
+          APP="$(echo "$RAW_APP" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9-]+/-/g; s/^-+|-+$//g')"
+          OWNER="$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')"
+          DOMAIN_VAL="${{ inputs.domain }}"
+          if [ -z "$DOMAIN_VAL" ]; then
+            [ "$OWNER" = "jishu-yadav" ] && DOMAIN_VAL="jishuyadav.com" || DOMAIN_VAL="suyashchandra.com"
+          fi
+          SRC_TAG="${{ inputs.image_tag || 'dev' }}"
+          PROD_TAG="prod-$(date -u +%Y.%m.%d)-${GITHUB_SHA::7}"
+          echo "app=${APP}" >> "$GITHUB_OUTPUT"
+          echo "owner=${OWNER}" >> "$GITHUB_OUTPUT"
+          echo "domain=${DOMAIN_VAL}" >> "$GITHUB_OUTPUT"
+          echo "src_tag=${SRC_TAG}" >> "$GITHUB_OUTPUT"
+          echo "tag=${PROD_TAG}" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/${OWNER}/${APP}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check if source image exists in GHCR
+        id: check
+        run: |
+          if docker buildx imagetools inspect "${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.src_tag }}" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Promote exact tested image to prod (no rebuild)
+        if: steps.check.outputs.exists == 'true'
+        run: |
+          echo "Promoting ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.src_tag }} -> ${{ steps.meta.outputs.tag }} & prod"
+          docker buildx imagetools create \
+            --tag "${{ steps.meta.outputs.image }}:prod" \
+            --tag "${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}" \
+            "${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.src_tag }}"
+
+      - name: Fallback initial build (only when no dev image exists yet)
+        if: steps.check.outputs.exists != 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ inputs.dockerfile }}
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}
+            ${{ steps.meta.outputs.image }}:prod
+          cache-from: type=gha,scope=${{ steps.meta.outputs.app }}
+          cache-to: type=gha,mode=max,scope=${{ steps.meta.outputs.app }}
+
+      - name: Install cloudflared
+        run: |
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /usr/local/bin/cloudflared
+          chmod +x /usr/local/bin/cloudflared
+
+      - name: Deploy promoted image to prod on Mac mini
+        env:
+          SSH_KEY: ${{ secrets.MACMINI_SSH_KEY }}
+          SSH_USER: ${{ secrets.MACMINI_SSH_USER || 'suyash' }}
+          APP_ENV_VARS: ${{ secrets.APP_ENV_VARS }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
+
+          COMPOSE_B64=""
+          if [ -n "${{ inputs.compose_file }}" ] && [ -f "${{ inputs.compose_file }}" ]; then
+            COMPOSE_B64="$(base64 -w 0 "${{ inputs.compose_file }}")"
+          fi
+
+          ENV_B64=""
+          if [ -n "$APP_ENV_VARS" ]; then
+            ENV_B64="$(printf '%s' "$APP_ENV_VARS" | base64 -w 0)"
+          fi
+
+          printf '%s' "$GHCR_TOKEN" | ssh -i ~/.ssh/id_deploy \
+            -o StrictHostKeyChecking=no \
+            -o BatchMode=yes \
+            -o ProxyCommand="cloudflared access ssh --hostname %h" \
+            "${SSH_USER}@ssh.suyashchandra.com" \
+            "GHCR_TOKEN=\$(cat) \
+             GHCR_USER='${{ steps.meta.outputs.owner }}' \
+             IMAGE_REPO='${{ steps.meta.outputs.image }}' \
+             CONTAINER_PORT='${{ inputs.container_port }}' \
+             MEM_LIMIT='${{ inputs.mem_limit }}' \
+             SUBDOMAIN='${{ inputs.subdomain }}' \
+             DOMAIN='${{ steps.meta.outputs.domain }}' \
+             COMPOSE_B64='${COMPOSE_B64}' \
+             ENV_B64='${ENV_B64}' \
+             ~/stacks/deploy.sh '${{ steps.meta.outputs.app }}' prod '${{ steps.meta.outputs.tag }}'"

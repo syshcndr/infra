@@ -1,18 +1,31 @@
-# Drop this file into ANY new app repo at .github/workflows/deploy.yml
-# Push to `dev` -> https://dev-<repo>.suyashchandra.com
-# Merge to `main` -> https://<repo>.suyashchandra.com
-name: Deploy to Mac mini
+# Drop this file into ANY app repo at .github/workflows/deploy.yml
+# Push to `dev`  -> builds immutable vYYYY.MM.DD-<sha> + :dev and deploys to dev
+# Merge to `main` -> promotes exact tested :dev image to :prod (zero rebuild)
+# Manual dispatch -> build-dev or promote-prod (supports rollback via image_tag)
+name: Build & Deploy
 
 on:
   push:
     branches: [dev, main]
   workflow_dispatch:
     inputs:
-      promote_from_dev:
-        description: "Promote exact tested dev image to prod (no rebuild)"
+      action:
+        description: "Action to run"
         required: true
-        type: boolean
-        default: true
+        default: build-dev
+        type: choice
+        options:
+          - build-dev
+          - promote-prod
+      image_tag:
+        description: "Source image tag to promote or rollback to prod (defaults to dev)"
+        required: false
+        default: dev
+        type: string
+
+concurrency:
+  group: deploy-${{ github.repository }}-${{ github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
   deploy:
@@ -23,10 +36,7 @@ jobs:
     with:
       container_port: "3000"
       mem_limit: "256m"
-      promote_from_dev: ${{ github.event_name == 'workflow_dispatch' && inputs.promote_from_dev }}
-      # Optional: if your app has a DB or multiple containers, point to its compose file:
-      # compose_file: "deploy/compose.yaml"
+      action: ${{ inputs.action || '' }}
+      image_tag: ${{ inputs.image_tag || 'dev' }}
     secrets:
       MACMINI_SSH_KEY: ${{ secrets.MACMINI_SSH_KEY }}
-      # Optional: multiline KEY=VALUE runtime secrets to merge into ~/stacks/<app>-<env>/.env
-      # APP_ENV_VARS: ${{ secrets.APP_ENV_VARS }}
