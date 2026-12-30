@@ -3,7 +3,7 @@
 ## Live Deployed Apps
 
 <!-- APPS_TABLE_START -->
-_Last synced from Mac mini: `2026-12-30 13:27 UTC`_
+_Last synced from Mac mini: `2026-12-30 23:08 UTC`_
 
 | Owner | App | Prod | Dev | Status |
 |---|---|---|---|---|
