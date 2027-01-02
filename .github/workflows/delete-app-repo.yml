@@ -12,6 +12,7 @@ on:
           - jishu-yadav/my-portfolio
           - jishu-yadav/networthdeck
           - jishu-yadav/trackly
+          - syshcndr/deploy
           - syshcndr/portfolio
           - syshcndr/snowball-game
           - custom
