@@ -12,8 +12,10 @@ on:
           - jishu-yadav/my-portfolio
           - jishu-yadav/networthdeck
           - jishu-yadav/trackly
+          - syshcndr/chaosfighting
           - syshcndr/deploy
           - syshcndr/portfolio
+          - syshcndr/reels-network
           - syshcndr/snowball-game
           - custom
       custom_app_name:
