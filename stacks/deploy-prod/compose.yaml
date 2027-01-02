@@ -1,0 +1,31 @@
+services:
+  app:
+    image: ${IMAGE_REPO}:${IMAGE_TAG:-prod}
+    container_name: deploy${CONTAINER_SUFFIX:-}
+    restart: unless-stopped
+    mem_limit: ${MEM_LIMIT:-384m}
+    ports:
+      - "${APP_BIND}:${CONTAINER_PORT:-3000}"
+    env_file:
+      - .env
+    environment:
+      - NODE_ENV=production
+      - PORT=${CONTAINER_PORT:-3000}
+      - STACKS_DIR=/stacks
+      - DOCKER_SOCKET=/var/run/docker.sock
+      - TZ=Asia/Kolkata
+    volumes:
+      - /Users/suyash/stacks:/stacks
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /Users/suyash/.ssh/github_deploy:/run/secrets/macmini_ssh_key:ro
+    networks:
+      - app-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  app-net:
+    driver: bridge

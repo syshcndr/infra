@@ -19,6 +19,8 @@ _Last synced from Mac mini: `2027-01-02 02:08 UTC`_
 
 Automation hub for zero-touch container deployments to `suyashs-mac-mini` (GHCR + Dockge + Cloudflare Tunnel).
 
+> **Disaster Recovery / Rebuild from Scratch:** See [`RECOVERY.md`](./RECOVERY.md) + [`bootstrap.sh`](./bootstrap.sh) — includes all host scripts (`server/`), core Compose templates (`stacks/`), and an AI-ready playbook to rebuild the entire Mac mini automatically.
+
 ## 1. Create a New App Repo in One Click
 
 Go to **Actions → Create New App Repo → Run workflow** and enter:
