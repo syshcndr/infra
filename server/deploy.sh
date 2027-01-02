@@ -201,10 +201,37 @@ if [ -z "$TOKEN" ] && command -v gh >/dev/null 2>&1; then
 fi
 
 TMP_DOCKER_CFG=""
+LOCK_DIR="/tmp/macmini-deploy.lock"
+LOCK_HELD=0
+
 cleanup() {
   [ -n "$TMP_DOCKER_CFG" ] && rm -rf "$TMP_DOCKER_CFG"
+  [ "$LOCK_HELD" -eq 1 ] && rmdir "$LOCK_DIR" 2>/dev/null || true
 }
 trap cleanup EXIT
+
+# Serialize Docker pull/up/prune across concurrent deploys (prevents containerd "lease does not exist" race)
+acquire_deploy_lock() {
+  local waited=0
+  while ! mkdir "$LOCK_DIR" 2>/dev/null; do
+    # Clear stale lock older than 10 minutes
+    if [ -d "$LOCK_DIR" ] && [ -n "$(find "$LOCK_DIR" -maxdepth 0 -mmin +10 2>/dev/null)" ]; then
+      rmdir "$LOCK_DIR" 2>/dev/null || true
+      continue
+    fi
+    if [ "$waited" -eq 0 ]; then
+      echo "==> Another deploy is running; waiting for deploy lock..."
+    fi
+    sleep 2
+    waited=$((waited + 2))
+    if [ "$waited" -ge 180 ]; then
+      echo "ERROR: Timed out waiting for deploy lock ($LOCK_DIR)" >&2
+      exit 1
+    fi
+  done
+  LOCK_HELD=1
+}
+acquire_deploy_lock
 
 if [ -n "$TOKEN" ]; then
   TMP_DOCKER_CFG="$(mktemp -d)"
@@ -224,13 +251,17 @@ fi
 
 # 4. Pull pre-built image from ghcr.io and restart containers (zero source code / zero build on Mac mini)
 echo "==> Pulling pre-built images from ghcr.io"
-docker compose pull
+docker compose pull || {
+  echo "==> Retrying docker compose pull after transient error..."
+  sleep 3
+  docker compose pull
+}
 
 echo "==> Starting containers"
 docker compose up -d --no-build --remove-orphans
 
-# 5. Auto-register Cloudflare Tunnel + DNS route for newly provisioned stacks (or when ENSURE_ROUTE=1)
-if [ "${SKIP_CLOUDFLARE:-0}" != "1" ] && { [ "$NEW_STACK" -eq 1 ] || [ "${ENSURE_ROUTE:-0}" = "1" ]; }; then
+# 5. Auto-register Cloudflare Tunnel + DNS route (idempotent; also ensures route after a retried first deploy)
+if [ "${SKIP_CLOUDFLARE:-0}" != "1" ]; then
   ROUTE_PORT="$(grep -E '^APP_BIND=' .env | tail -n 1 | sed -E 's/^APP_BIND=([0-9.]+:)?([0-9]+).*/\2/' || true)"
   ROUTE_SUB="$(grep -E '^SUBDOMAIN=' .env | tail -n 1 | cut -d= -f2- || true)"
   ROUTE_DOM="$(grep -E '^DOMAIN=' .env | tail -n 1 | cut -d= -f2- || true)"
